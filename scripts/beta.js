@@ -189,12 +189,14 @@ function launch() {
   const env = readEnv();
   if (!env.SAAS_PUBLIC_URL) { console.log('Run npm run beta first, then npm run launch.'); process.exitCode = 1; return; }
   const label = !env.SAAS_PRICE_LABEL || /beta/i.test(env.SAAS_PRICE_LABEL) ? '"$19/month"' : env.SAAS_PRICE_LABEL;
-  writeEnv({ SAAS_LAUNCHED: '1', SAAS_BETA: '0', SAAS_SIGNUPS: 'open', SAAS_PRICE_LABEL: label });
+  // New customers get 14 free days (Daniel's choice, 2026-12-02). People who already signed up
+  // keep the trial end date they got, so testers are not affected.
+  writeEnv({ SAAS_LAUNCHED: '1', SAAS_BETA: '0', SAAS_SIGNUPS: 'open', SAAS_PRICE_LABEL: label, SAAS_TRIAL_DAYS: '14' });
   restartIfOn();
   console.log(`
 VIRAL POST IS OPEN FOR CUSTOMERS.
 Sign up page: ${env.SAAS_PUBLIC_URL}/signup
-Price shown: ${label.replace(/"/g, '')}, after ${env.SAAS_TRIAL_DAYS || 14} free days.
+Price shown: ${label.replace(/"/g, '')}, after 14 free days.
 ${env.STRIPE_SECRET_KEY ? 'Payments: Stripe is on.' : 'Payments are OFF. Run npm run stripe-setup to switch them on.'}
 To go back to invite only, run npm run beta:invite-only`);
 }
