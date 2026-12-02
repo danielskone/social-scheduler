@@ -206,7 +206,9 @@ function createGateway(opts = {}) {
   };
   const needAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(404).send('Not found'));
 
-  app.get('/welcome', (req, res) => res.send(pages.welcome({ priceLabel, trialDays, signupsOpen, beta })));
+  const isOn = (v) => /^(1|on|yes|true)$/i.test(String(v || ''));
+  const platforms = ['Facebook', 'Instagram', ...(isOn(env.SAAS_TIKTOK) ? ['TikTok'] : []), ...(isOn(env.SAAS_YOUTUBE) ? ['YouTube'] : [])];
+  app.get('/welcome', (req, res) => res.send(pages.welcome({ priceLabel, trialDays, signupsOpen, beta, platforms })));
   // The Viral Touch CRM sales page for ads and promotions (see promo.js and SELLING.md).
   app.get(['/deal', '/black-friday'], (req, res) => res.set('Cache-Control', 'no-cache').send(promo.crmPromo({ priceLabel, trialDays, signupsOpen, beta, promo: promo.promoFrom(env) })));
 
