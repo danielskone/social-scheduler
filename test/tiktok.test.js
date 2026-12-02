@@ -9,6 +9,7 @@ const path = require('node:path');
 const calls = [];
 let statusFor = 'SEND_TO_USER_INBOX';
 let inboxFull = false;
+let dropUploads = 0;
 const tk = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -35,7 +36,10 @@ const tk = http.createServer((req, res) => {
       if (inboxFull) return send({ error: { code: 'spam_risk_too_many_pending_share', message: 'too many pending' } }, 403);
       return send({ data: { publish_id: 'pub1', upload_url: `http://127.0.0.1:${tk.address().port}/upload/1` }, error: ok });
     }
-    if (p === '/upload/1') { res.writeHead(201); return res.end(); }
+    if (p === '/upload/1') {
+      if (dropUploads > 0) { dropUploads--; return req.socket.destroy(); }
+      res.writeHead(201); return res.end();
+    }
     if (p === '/v2/post/publish/status/fetch/') {
       if (statusFor === 'PUBLISH_COMPLETE') { // raw JSON: the id is bigger than a JS number can hold
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -102,6 +106,15 @@ test('draft mode sends the video to the TikTok inbox', async () => {
   const put = calls.find((c) => c.path === '/upload/1');
   assert.equal(put.headers['content-range'], 'bytes 0-8/9');
   assert.equal(put.body.toString(), 'fakevideo');
+});
+
+test('a dropped upload connection is tried again instead of failing the post', async () => {
+  dropUploads = 1;
+  const postId = await schedule('Slow wifi video');
+  await scheduler.publishDue();
+  const t = target(postId);
+  assert.equal(t.status, 'published', t.error);
+  assert.equal(dropUploads, 0);
 });
 
 test('direct mode posts with the allowed privacy and links the video', async () => {
@@ -180,6 +193,11 @@ test('a failed TikTok post is reported', async () => {
 test('big files are split into allowed chunk sizes', () => {
   const MB = 1024 * 1024;
   assert.deepEqual(tiktok.chunking(3 * MB), { chunkSize: 3 * MB, count: 1 });
+  // A 40 MB video goes in 10 MB pieces, so a slow home upload never times out on one big piece.
+  assert.deepEqual(tiktok.chunking(40 * MB), { chunkSize: 10 * MB, count: 4 });
+  const odd = tiktok.chunking(25 * MB);
+  assert.equal(odd.count, 2);
+  assert.ok(25 * MB - (odd.count - 1) * odd.chunkSize < 20 * MB);
   const big = tiktok.chunking(205 * MB);
   assert.equal(big.chunkSize, 10 * MB);
   assert.equal(big.count, 20);
