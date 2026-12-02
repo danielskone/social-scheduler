@@ -115,7 +115,8 @@ async function on() {
   let email = env.SAAS_ADMIN_EMAIL;
   while (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) email = await ask('Your email (you sign in to the tester site with it as the owner): ');
   writeEnv({
-    SAAS_BETA: '1',
+    // After npm run launch the site stays open to the public, also when npm run beta runs again.
+    SAAS_BETA: env.SAAS_LAUNCHED === '1' ? '0' : '1',
     SAAS_PUBLIC_URL: address,
     SAAS_ADMIN_EMAIL: email,
     SAAS_PORT: String(PORT),
@@ -182,10 +183,34 @@ function restartIfOn() {
   if (fs.existsSync(plist)) launchctl('kickstart', '-k', `gui/${uid}/${LABEL}`);
 }
 
-module.exports = { restartIfOn, writeEnv };
+// npm run launch : opens the site to the public (after Meta App Review passes, so strangers can
+// connect Facebook and Instagram). Anyone can sign up, gets the free trial, then pays by card.
+function launch() {
+  const env = readEnv();
+  if (!env.SAAS_PUBLIC_URL) { console.log('Run npm run beta first, then npm run launch.'); process.exitCode = 1; return; }
+  const label = !env.SAAS_PRICE_LABEL || /beta/i.test(env.SAAS_PRICE_LABEL) ? '"$19/month"' : env.SAAS_PRICE_LABEL;
+  // New customers get 14 free days (Daniel's choice, 2026-12-02). People who already signed up
+  // keep the trial end date they got, so testers are not affected.
+  writeEnv({ SAAS_LAUNCHED: '1', SAAS_BETA: '0', SAAS_SIGNUPS: 'open', SAAS_PRICE_LABEL: label, SAAS_TRIAL_DAYS: '14' });
+  restartIfOn();
+  console.log(`
+VIRAL POST IS OPEN FOR CUSTOMERS.
+Sign up page: ${env.SAAS_PUBLIC_URL}/signup
+Price shown: ${label.replace(/"/g, '')}, after 14 free days.
+${env.STRIPE_SECRET_KEY ? 'Payments: Stripe is on.' : 'Payments are OFF. Run npm run stripe-setup to switch them on.'}
+To go back to invite only, run npm run beta:invite-only`);
+}
+
+function inviteOnly() {
+  writeEnv({ SAAS_LAUNCHED: '0', SAAS_BETA: '1', SAAS_SIGNUPS: 'closed' });
+  restartIfOn();
+  console.log('Back to invite only. People you already let in keep their accounts.');
+}
+
+module.exports = { restartIfOn, writeEnv, readEnv };
 
 if (require.main === module) {
-  const cmd = { on, off, status }[process.argv[2] || 'on'];
-  if (!cmd) console.log('Use: on | off | status');
+  const cmd = { on, off, status, launch, 'invite-only': inviteOnly }[process.argv[2] || 'on'];
+  if (!cmd) console.log('Use: on | off | status | launch | invite-only');
   else Promise.resolve(cmd()).catch((e) => { console.log(e.message); process.exitCode = 1; });
 }

@@ -35,8 +35,14 @@ function layout(title, body, { wide = false } = {}) {
 
 const msg = (error, ok) => `${error ? `<p class="err">${esc(error)}</p>` : ''}${ok ? `<p class="ok">${esc(ok)}</p>` : ''}`;
 
-function welcome({ priceLabel, trialDays, signupsOpen, beta }) {
-  if (beta) {
+// Only name the platforms customers can really connect (YouTube and TikTok stay off for
+// customers until Google's and TikTok's reviews pass: SAAS_YOUTUBE / SAAS_TIKTOK).
+function platformList(platforms = ['Facebook', 'Instagram', 'TikTok', 'YouTube']) {
+  return platforms.length > 1 ? `${platforms.slice(0, -1).join(', ')} and ${platforms[platforms.length - 1]}` : platforms.join('');
+}
+
+function welcome({ priceLabel, trialDays, signupsOpen, beta, platforms }) {
+  if (beta && !signupsOpen) {
     return layout('Beta test', `
 <div class="hero">
   <h1>Viral Post beta</h1>
@@ -49,7 +55,7 @@ function welcome({ priceLabel, trialDays, signupsOpen, beta }) {
   return layout('Schedule your social posts', `
 <div class="hero">
   <h1>Plan a month of posts in one sitting</h1>
-  <p class="muted">Schedule to Facebook, Instagram, TikTok and YouTube, track what works, and keep your contacts in a simple CRM.</p>
+  <p class="muted">Schedule to ${esc(platformList(platforms))}, track what works, and keep your contacts in a simple CRM.</p>
   <p><b>${esc(priceLabel)}</b>${trialDays ? ` · ${trialDays}-day free trial` : ''}</p>
   <div class="row">${signupsOpen ? '<a class="btn primary" href="/signup">Start free trial</a>' : ''}<a class="btn" href="/login">Sign in</a></div>
 </div>

@@ -18,6 +18,16 @@ stay hidden for customers until SAAS_YOUTUBE=on / SAAS_TIKTOK=on (after adding t
 Google's and TikTok's developer settings). `npm run background:on` restarts the tester site
 too, so updates reach testers.
 
+## Going public (after Meta App Review passes)
+
+    npm run reviewer      # login for the Meta/Google/TikTok app reviewer (free access); prints email + password
+    npm run always-on     # Mac never sleeps and restarts after a power cut (asks the Mac password once)
+    npm run launch        # anyone can sign up: free trial, then $19/month by card (SAAS_LAUNCHED=1, SAAS_TRIAL_DAYS=14)
+    npm run beta:invite-only   # back to invite only
+
+The welcome page only names YouTube and TikTok when SAAS_YOUTUBE / SAAS_TIKTOK are on.
+Data deletion instructions for Meta: https://danielskone.github.io/social-scheduler/data-deletion.html
+
 ## How it works
 
 - Customers sign up at your site with their email and a password (stored scrambled, never readable).
