@@ -115,10 +115,12 @@ async function accountsFromCode(code) {
   }];
 }
 
-// Chunks: 5–64 MB each (last one may be bigger, up to 128 MB); small files go in one piece.
+// Chunks: 10 MB each (the last one takes the rest, under 20 MB); files under 10 MB go in one
+// piece. Small chunks matter on a slow home upload: one big piece can take over 5 minutes,
+// and the request then times out (UND_ERR_HEADERS_TIMEOUT) before TikTok answers.
 function chunking(size) {
   const MB = 1024 * 1024;
-  if (size <= 64 * MB) return { chunkSize: size, count: 1 };
+  if (size < 10 * MB) return { chunkSize: size, count: 1 };
   const chunkSize = 10 * MB;
   return { chunkSize, count: Math.floor(size / chunkSize) };
 }
@@ -168,7 +170,7 @@ function settingsFor(post) {
   return d && d.privacy && d.privacy !== 'SELF_ONLY' ? d : null;
 }
 
-async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60 } = {}) {
+async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60, uploadRetryMs = 5000 } = {}) {
   if (post.media_type !== 'video' || !post.media_file) throw new TikTokError('TikTok posts need a video.');
   const token = await accessToken(account);
   const file = path.join(config.mediaDir, post.media_file);
@@ -207,11 +209,21 @@ async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60 } = {
   for (let i = 0; i < count; i++) {
     const start = i * chunkSize;
     const end = i === count - 1 ? buf.length : start + chunkSize;
-    const res = await fetch(uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end - 1}/${buf.length}` },
-      body: buf.subarray(start, end),
-    });
+    let res;
+    // A dropped connection on one piece is tried again (up to 3 times) instead of failing the post.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        res = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end - 1}/${buf.length}` },
+          body: buf.subarray(start, end),
+        });
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        await sleep(uploadRetryMs * attempt);
+      }
+    }
     if (!res.ok) throw new TikTokError(`TikTok upload failed (HTTP ${res.status}). Please retry.`);
   }
 
