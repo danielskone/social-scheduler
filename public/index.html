@@ -42,14 +42,14 @@
     <section id="view-calendar" class="view">
       <header class="view-head">
         <div class="cal-nav">
-          <button class="btn ghost" id="cal-prev" aria-label="Previous month">‹</button>
+          <button class="btn ghost" id="cal-prev" aria-label="Back">‹</button>
           <h1 id="cal-title"></h1>
-          <button class="btn ghost" id="cal-next" aria-label="Next month">›</button>
+          <button class="btn ghost" id="cal-next" aria-label="Forward">›</button>
           <button class="btn ghost" id="cal-today">Today</button>
         </div>
         <div class="row">
           <div class="seg" id="cal-mode" role="tablist">
-            <button type="button" data-mode="month">Month</button><button type="button" data-mode="week">Week</button><button type="button" data-mode="list">List</button>
+            <button type="button" data-mode="day">Day</button><button type="button" data-mode="week">Week</button><button type="button" data-mode="month">Month</button><button type="button" data-mode="year">Year</button><button type="button" data-mode="list">List</button>
           </div>
           <label class="btn ghost" title="Add many posts at once from a post bundle file">Import posts
             <input type="file" id="import-file" accept=".json,application/json" hidden>
@@ -62,6 +62,8 @@
       <div class="cal-grid" id="cal-weekdays"></div>
       <div class="cal-grid" id="cal-days"></div>
       <div id="cal-week" class="week"></div>
+      <div id="cal-dayview" class="dayview"></div>
+      <div id="cal-year" class="year"></div>
       <div id="cal-agenda" class="agenda"></div>
     </section>
 
@@ -128,10 +130,26 @@
             <small class="muted" id="look-msg" aria-live="polite"></small>
             <button type="button" class="linkish" id="look-all">Use this look on all my upcoming posts</button>
           </div>
-          <label class="field">
+          <div class="field when-field">
             <span>When</span>
-            <input type="datetime-local" name="scheduledAt" required>
-          </label>
+            <input type="datetime-local" name="scheduledAt" required aria-label="Date and first time">
+            <div id="more-times" class="more-times"></div>
+            <button type="button" class="linkish" id="add-time">+ Add another time that day</button>
+            <label class="repeat-row"><span>Repeat</span>
+              <select id="repeat">
+                <option value="1">Just this day</option>
+                <option value="d2">Every day for 2 days</option>
+                <option value="d3">Every day for 3 days</option>
+                <option value="d5">Every day for 5 days</option>
+                <option value="d7">Every day for 7 days</option>
+                <option value="d14">Every day for 14 days</option>
+                <option value="d30">Every day for 30 days</option>
+                <option value="w4">Every week for 4 weeks</option>
+                <option value="w8">Every week for 8 weeks</option>
+                <option value="w12">Every week for 12 weeks</option>
+              </select></label>
+            <small class="muted" id="times-summary" aria-live="polite"></small>
+          </div>
           <div class="row">
             <button class="btn primary" type="submit">Schedule</button>
             <button class="btn ghost" type="button" id="post-now">Post now</button>

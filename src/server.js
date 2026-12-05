@@ -462,7 +462,14 @@ api.post('/posts', upload.single('media'), (req, res) => {
   const mediaType = req.file ? (req.file.mimetype.startsWith('video') ? 'video' : 'image') : clipFile ? 'video' : null;
   let lk = look.pick(req.body.look, req.body.removeText);
   if (clipFile && clipper.clipFinished(Number(req.body.clipId))) lk = { look: null, removeText: 0 }; // already done in Viral Clips
-  let error = validatePost({ caption, scheduledAt: req.body.scheduledAt, accountIds, mediaType });
+  // Several times at once ("+ Add a time" / "Repeat every day" in New post): one post per time,
+  // all sharing the same photo or video file. Sent as a JSON list in scheduledAts.
+  let times = [];
+  try { times = req.body.scheduledAts ? [].concat(JSON.parse(req.body.scheduledAts)) : []; } catch { times = []; }
+  times = [...new Set(times.filter((t) => !isNaN(Date.parse(t))).map((t) => new Date(t).toISOString()))].sort();
+  if (!times.length) times = [req.body.scheduledAt];
+  let error = times.length > 100 ? 'That is more than 100 posts at once. Pick fewer times or days.' : null;
+  for (const t of times) error ||= validatePost({ caption, scheduledAt: t, accountIds, mediaType });
   // With a look on, the finished photo is always a JPG, so Instagram takes PNGs too.
   if (!error && req.file?.mimetype === 'image/png' && !lk.look && !lk.removeText && accountIds.length &&
       db.prepare(`SELECT 1 FROM accounts WHERE platform='instagram' AND id IN (${accountIds.map(() => '?').join(',')})`).get(...accountIds)) {
@@ -477,18 +484,19 @@ api.post('/posts', upload.single('media'), (req, res) => {
     return res.status(400).json({ error });
   }
   if (tt.settings) tiktok.saveDefaults(tt.settings);
-  const id = db.transaction(() => {
+  const ids = db.transaction(() => times.map((when) => {
     const { lastInsertRowid } = db.prepare('INSERT INTO posts (caption, media_file, media_type, scheduled_at, title, look, remove_text, clip_id) VALUES (?,?,?,?,?,?,?,?)')
-      .run(caption, req.file?.filename || clipFile || null, mediaType, new Date(req.body.scheduledAt).toISOString(), (req.body.title || '').trim() || null,
+      .run(caption, req.file?.filename || clipFile || null, mediaType, new Date(when).toISOString(), (req.body.title || '').trim() || null,
         mediaType ? lk.look : null, mediaType ? lk.removeText : 0, clipFile ? Number(req.body.clipId) : null);
     if (tt.settings) db.prepare('UPDATE posts SET tiktok=? WHERE id=?').run(JSON.stringify(tt.settings), lastInsertRowid);
     const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
     accountIds.forEach((a) => ins.run(lastInsertRowid, a));
-    if (clipFile) clipper.markScheduled(Number(req.body.clipId), new Date(req.body.scheduledAt).toISOString());
     return lastInsertRowid;
-  })();
+  }))();
+  if (clipFile) clipper.markScheduled(Number(req.body.clipId), new Date(times[0]).toISOString());
+  const id = ids[0];
   look.work().catch(() => {});
-  res.status(201).json(loadPost(id));
+  res.status(201).json({ ...loadPost(id), created: ids.length });
 });
 
 // "Schedule all" in Viral Clips: many clips at once, each at its own time, to the same accounts.
@@ -541,6 +549,13 @@ api.get('/posts', (req, res) => {
     FROM post_targets t JOIN accounts a ON a.id=t.account_id JOIN posts p ON p.id=t.post_id
     WHERE p.scheduled_at BETWEEN ? AND ? ORDER BY t.id`).all(from, to)) byId.get(t.post_id)?.targets.push(t);
   res.json(posts);
+});
+
+// Year view: just the times of the posts in a range (a whole year of posts would be slow to send).
+api.get('/posts/times', (req, res) => {
+  const from = req.query.from || new Date(new Date().getFullYear(), 0, 1).toISOString();
+  const to = req.query.to || new Date(new Date().getFullYear() + 1, 0, 1).toISOString();
+  res.json(db.prepare('SELECT scheduled_at FROM posts WHERE scheduled_at >= ? AND scheduled_at < ? ORDER BY scheduled_at').all(from, to).map((r) => r.scheduled_at));
 });
 
 api.get('/posts/:id', (req, res) => {
@@ -608,7 +623,10 @@ api.delete('/posts/:id', (req, res) => {
   const post = loadPost(req.params.id);
   if (!post) return res.status(404).json({ error: 'Not found' });
   db.prepare('DELETE FROM posts WHERE id=?').run(post.id);
-  if (post.media_file) fs.rmSync(path.join(config.mediaDir, post.media_file), { force: true });
+  // Posts made with several times share one file: only remove it when no other post uses it.
+  if (post.media_file && !db.prepare('SELECT 1 FROM posts WHERE media_file=?').get(post.media_file)) {
+    fs.rmSync(path.join(config.mediaDir, post.media_file), { force: true });
+  }
   res.json({ ok: true });
 });
 
