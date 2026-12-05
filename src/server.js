@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const look = require('./look');
+const gif = require('./gif');
 const os = require('os');
 const config = require('./config');
 const db = require('./db');
@@ -415,8 +416,28 @@ const upload = multer({
     filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: 1024 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(null, /^(image\/(jpeg|png)|video\/(mp4|quicktime))$/.test(file.mimetype)),
+  fileFilter: (req, file, cb) => cb(null, /^(image\/(jpeg|png|gif)|video\/(mp4|quicktime))$/.test(file.mimetype)),
 });
+
+// A GIF is turned into an MP4 right away, so it posts as a video everywhere (Instagram,
+// TikTok and YouTube don't take GIFs, and Facebook would show it as a still photo).
+async function gifToVideo(req) {
+  if (req.file?.mimetype !== 'image/gif') return null;
+  const src = req.file.path;
+  const filename = req.file.filename.replace(/\.[^.]*$/, '') + '.mp4';
+  const dest = path.join(path.dirname(src), filename);
+  try {
+    await gif.toMp4(src, dest);
+  } catch (err) {
+    fs.rmSync(src, { force: true }); fs.rmSync(dest, { force: true });
+    req.file = null;
+    console.error('GIF to video failed:', err.message);
+    return 'That GIF could not be turned into a video. Please try another GIF.';
+  }
+  fs.rmSync(src, { force: true });
+  Object.assign(req.file, { path: dest, filename, mimetype: 'video/mp4', size: fs.statSync(dest).size });
+  return null;
+}
 
 function loadPost(id) {
   const post = db.prepare('SELECT * FROM posts WHERE id=?').get(id);
@@ -453,7 +474,9 @@ api.get('/tiktok/creator/:id', async (req, res) => {
   }
 });
 
-api.post('/posts', upload.single('media'), (req, res) => {
+api.post('/posts', upload.single('media'), async (req, res) => {
+  const gifError = await gifToVideo(req);
+  if (gifError) return res.status(400).json({ error: gifError });
   const caption = (req.body.caption || '').trim();
   const accountIds = [].concat(req.body.accountIds || []).flatMap((v) => String(v).split(',')).filter(Boolean).map(Number);
   // A clip from the Clips tab can be used instead of an uploaded file.
