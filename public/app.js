@@ -98,6 +98,7 @@ buildAppMenu();
 
 // ---------- Routing ----------
 let lastView = '';
+let nextBanner = ''; // a message to show on the next page (e.g. "Scheduled 12 posts")
 async function route() {
   const [path, query] = (location.hash.slice(1) || THIS_APP.home).split('?');
   const [view, sub] = path.split('/');
@@ -109,7 +110,8 @@ async function route() {
     return route();
   }
   const params = new URLSearchParams(query);
-  banner(params.get('error') ? `Couldn't connect: ${params.get('error')}` : params.get('connected') ? `Connected ${params.get('connected')} account(s).` : '', Boolean(params.get('error')));
+  banner(params.get('error') ? `Couldn't connect: ${params.get('error')}` : params.get('connected') ? `Connected ${params.get('connected')} account(s).` : nextBanner, Boolean(params.get('error')));
+  nextBanner = '';
   document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== `view-${view}`));
   const crmTab = window.crmTabFor ? window.crmTabFor(sub) : 'list';
   document.querySelectorAll('.sidebar nav a').forEach((a) => a.classList.toggle('active',
@@ -146,12 +148,31 @@ const thumb = (p, cls) => {
 const STATUS_WORD = { scheduled: 'Scheduled', published: 'Posted', failed: 'Needs attention' };
 
 $('#cal-weekdays').innerHTML = WEEKDAYS.map((d) => `<div>${d}</div>`).join('');
-$('#cal-prev').onclick = () => { if (mode() === 'week') calWeek = addDays(calWeek, -7); else calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); renderCalendar(); };
-$('#cal-next').onclick = () => { if (mode() === 'week') calWeek = addDays(calWeek, 7); else calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); renderCalendar(); };
+let calDay = startOfDay(new Date());
+let calYear = new Date().getFullYear();
+function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+// The arrows go back or forward one day, week, month or year, depending on the view.
+function stepCalendar(dir) {
+  const m = mode();
+  if (m === 'day') calDay = addDays(calDay, dir);
+  else if (m === 'week') calWeek = addDays(calWeek, 7 * dir);
+  else if (m === 'year') calYear += dir;
+  else calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + dir, 1);
+  renderCalendar();
+}
+$('#cal-prev').onclick = () => stepCalendar(-1);
+$('#cal-next').onclick = () => stepCalendar(1);
+// Open one day in the Day view (from Month, Year, or a day's number).
+function openDay(d) {
+  calDay = startOfDay(d); calMode = 'day';
+  try { localStorage.setItem('calMode', calMode); } catch { /* private mode */ }
+  jumpToToday = true;
+  renderCalendar();
+}
 $('#cal-today').onclick = () => { goToToday(); renderCalendar(); };
 // Opening the app (or tapping Today) always lands on today's posts, no scrolling needed.
 let jumpToToday = true;
-function goToToday() { calMonth = startOfMonth(new Date()); calWeek = startOfWeek(new Date()); jumpToToday = true; }
+function goToToday() { calMonth = startOfMonth(new Date()); calWeek = startOfWeek(new Date()); calDay = startOfDay(new Date()); calYear = new Date().getFullYear(); jumpToToday = true; }
 // Coming back to the app later (e.g. reopening it on the iPhone the next morning) jumps to today again.
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
@@ -180,8 +201,11 @@ if (window.ResizeObserver) new ResizeObserver(queueSticky).observe($('#view-cale
 function scrollToToday(m) {
   if (!jumpToToday) return;
   jumpToToday = false;
-  const box = { list: '#cal-agenda', week: '#cal-week', month: '#cal-days' }[m];
-  let target = $(`${box} .today`);
+  const box = { list: '#cal-agenda', week: '#cal-week', month: '#cal-days', day: '#cal-dayview', year: '#cal-year' }[m];
+  // Day view (and the Week time grid): the first post of the day, or else 8 AM.
+  let target = m === 'day' ? ($('#cal-dayview .slot.has') || $('#cal-dayview .slot[data-h="8"]'))
+    : m === 'week' && !isPhone() ? ($('#cal-week .wg-row.has') || $('#cal-week .wg-row[data-h="8"]'))
+    : $(`${box} .today`);
   if (m === 'list' && !target) {
     const now = new Date(); now.setHours(0, 0, 0, 0);
     target = [...document.querySelectorAll('#cal-agenda .ag-day')].find((el) => new Date(el.dataset.day) >= now);
@@ -197,9 +221,16 @@ function scrollToToday(m) {
 $('#cal-mode').onclick = (e) => {
   const b = e.target.closest('button[data-mode]');
   if (!b) return;
+  // Keep looking at the same time: the day, week, month or year you were on.
+  const was = mode();
+  const now = new Date();
+  const at = was === 'day' ? calDay : was === 'week' ? calWeek : was === 'year' ? (calYear === now.getFullYear() ? now : new Date(calYear, 0, 1))
+    : (calMonth.getMonth() === now.getMonth() && calMonth.getFullYear() === now.getFullYear() ? now : calMonth);
   calMode = b.dataset.mode;
   try { localStorage.setItem('calMode', calMode); } catch { /* private mode */ }
-  if (calMode === 'week') calWeek = startOfWeek(calMonth.getMonth() === new Date().getMonth() ? new Date() : calMonth);
+  const inWeek = was === 'week' && now >= calWeek && now < addDays(calWeek, 7) ? now : at;
+  calDay = startOfDay(inWeek); calWeek = startOfWeek(at); calMonth = startOfMonth(at); calYear = at.getFullYear();
+  jumpToToday = true;
   renderCalendar();
 };
 // On iPhone the month grid is too small to read, so it shows the list instead.
@@ -238,9 +269,12 @@ async function renderOverview() {
   $('#cal-overview').onclick = (e) => { const c = e.target.closest('[data-id]'); if (c) openPost(c.dataset.id); };
 }
 
+// A post can be dragged to a new time until it has started going out.
+const canMove = (p) => p.targets.length > 0 && p.targets.every((t) => t.status === 'scheduled' || t.status === 'failed');
+const moveAttr = (p) => (canMove(p) ? ` data-move="1" data-at="${p.scheduled_at}"` : '');
 function postCard(p) {
   const st = overallStatus(p);
-  return `<button class="pcard ${st}" data-id="${p.id}">
+  return `<button class="pcard ${st}" data-id="${p.id}"${moveAttr(p)}>
     ${thumb(p, 'pc-thumb')}
     <span class="pc-body">
       <span class="pc-top"><b>${fmtTime(p.scheduled_at)}</b><span class="pc-icons">${platformsOf(p).map(icon).join('')}</span></span>
@@ -259,26 +293,9 @@ async function renderCalendar() {
   const jump = async () => { if (jumpToToday) { await overview; requestAnimationFrame(() => scrollToToday(m)); } };
   const today = dayKey(new Date());
 
-  if (m === 'week') {
-    const from = calWeek, to = addDays(calWeek, 7);
-    const sameMonth = from.getMonth() === addDays(to, -1).getMonth();
-    $('#cal-title').textContent = `${from.toLocaleDateString([], { month: 'short', day: 'numeric' })} – ${addDays(to, -1).toLocaleDateString([], sameMonth ? { day: 'numeric' } : { month: 'short', day: 'numeric' })}`;
-    const posts = (await api(`/posts?from=${from.toISOString()}&to=${to.toISOString()}`)).sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
-    const byDay = {};
-    posts.forEach((p) => (byDay[dayKey(new Date(p.scheduled_at))] ||= []).push(p));
-    $('#cal-week').innerHTML = [...Array(7)].map((_, i) => {
-      const d = addDays(from, i);
-      const list = byDay[dayKey(d)] || [];
-      return `<div class="wk-col ${dayKey(d) === today ? 'today' : ''}">
-        <div class="wk-head"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b><small>${list.length ? `${list.length} post${list.length > 1 ? 's' : ''}` : ''}</small></div>
-        <div class="wk-list">${list.map(postCard).join('')}
-          <a class="wk-add" href="#compose?date=${encodeURIComponent(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10).toISOString())}">+ Add</a></div>
-      </div>`;
-    }).join('');
-    $('#cal-week').onclick = (e) => { const c = e.target.closest('.pcard'); if (c) openPost(c.dataset.id); };
-    jump();
-    return;
-  }
+  if (m === 'day') return renderDay(today, jump);
+  if (m === 'week') return renderWeek(today, jump);
+  if (m === 'year') return renderYear(today, jump);
 
   $('#cal-title').textContent = calMonth.toLocaleDateString([], { month: 'long', year: 'numeric' });
   const first = new Date(calMonth);
@@ -294,9 +311,9 @@ async function renderCalendar() {
     for (let i = 0; i < 42; i++) {
       const d = addDays(first, i);
       const items = byDay[dayKey(d)] || [];
-      html += `<div class="day ${d.getMonth() !== calMonth.getMonth() ? 'other' : ''} ${dayKey(d) === today ? 'today' : ''}" data-date="${d.toISOString()}">
-        <div class="day-head"><span class="num">${d.getDate()}</span>${items.length ? `<span class="day-count">${items.length}</span>` : ''}</div>
-        ${items.slice(0, MAX).map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}">
+      html += `<div class="day ${d.getMonth() !== calMonth.getMonth() ? 'other' : ''} ${dayKey(d) === today ? 'today' : ''}" data-date="${d.toISOString()}" data-drop-day="${d.toISOString()}">
+        <div class="day-head"><button type="button" class="num" data-open-day="${d.toISOString()}" title="Open this day">${d.getDate()}</button>${items.length ? `<span class="day-count">${items.length}</span>` : ''}</div>
+        ${items.slice(0, MAX).map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>
           ${thumb(p, 'chip-thumb')}
           <span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
           <span class="text">${esc(label(p))}</span></span>
@@ -306,10 +323,13 @@ async function renderCalendar() {
     }
     $('#cal-days').innerHTML = html;
     $('#cal-days').onclick = (e) => {
+      if (dragJustEnded()) return;
+      const open = e.target.closest('[data-open-day]');
+      if (open) return openDay(new Date(open.dataset.openDay));
       const chip = e.target.closest('.chip');
       if (chip) return openPost(chip.dataset.id);
       const more = e.target.closest('.more');
-      if (more) { calMode = 'week'; calWeek = startOfWeek(new Date(more.dataset.day)); return renderCalendar(); }
+      if (more) return openDay(new Date(more.dataset.day));
       const day = e.target.closest('.day');
       if (day) location.hash = `compose?date=${encodeURIComponent(day.dataset.date)}`;
     };
@@ -331,6 +351,251 @@ async function renderCalendar() {
   $('#cal-agenda').onclick = (e) => { const it = e.target.closest('.pcard'); if (it) openPost(it.dataset.id); };
   jump();
 }
+
+const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
+const composeAt = (d) => `#compose?date=${encodeURIComponent(d.toISOString())}`;
+const fetchPosts = async (from, to) => (await api(`/posts?from=${from.toISOString()}&to=${to.toISOString()}`)).sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
+
+// Day view: the day in half-hour rows. Drag a post onto a row to move it to that time.
+async function renderDay(today, jump) {
+  const from = calDay, to = addDays(calDay, 1);
+  $('#cal-title').textContent = from.toLocaleDateString([], { weekday: isPhone() ? 'short' : 'long', month: isPhone() ? 'short' : 'long', day: 'numeric', ...(from.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+  const posts = await fetchPosts(from, to);
+  const bySlot = {};
+  posts.forEach((p) => { const d = new Date(p.scheduled_at); (bySlot[d.getHours() * 2 + (d.getMinutes() >= 30 ? 1 : 0)] ||= []).push(p); });
+  const nowSlot = dayKey(from) === today ? new Date().getHours() * 2 + (new Date().getMinutes() >= 30 ? 1 : 0) : -1;
+  let html = `<div class="dv-head${dayKey(from) === today ? ' today' : ''}"><b>${posts.length ? `${posts.length} post${posts.length > 1 ? 's' : ''}` : 'No posts yet'}</b>
+    <span class="muted small">Drag a post up or down to change its time. Drag it onto ‹ or › to move it a day.</span></div>`;
+  for (let i = 0; i < 48; i++) {
+    const at = new Date(from.getFullYear(), from.getMonth(), from.getDate(), Math.floor(i / 2), (i % 2) * 30);
+    const list = bySlot[i] || [];
+    html += `<div class="slot${i % 2 ? ' half' : ''}${list.length ? ' has' : ''}${i === nowSlot ? ' now' : ''}" data-h="${i % 2 ? '' : i / 2}" data-slot="${at.toISOString()}">
+      <span class="slot-time">${i % 2 ? '' : hourName(i / 2)}</span>
+      <div class="slot-list">${list.map(postCard).join('')}</div></div>`;
+  }
+  $('#cal-dayview').innerHTML = html;
+  $('#cal-dayview').onclick = (e) => {
+    if (dragJustEnded()) return;
+    const c = e.target.closest('.pcard');
+    if (c) return openPost(c.dataset.id);
+    const slot = e.target.closest('.slot');
+    if (slot) location.hash = composeAt(new Date(slot.dataset.slot));
+  };
+  jump();
+}
+
+// Week view. Mac: a grid of days and hours, drag a post to any day and hour.
+// iPhone: the days stacked, drag a post to another day (it keeps its time).
+async function renderWeek(today, jump) {
+  const from = calWeek, to = addDays(calWeek, 7);
+  const sameMonth = from.getMonth() === addDays(to, -1).getMonth();
+  $('#cal-title').textContent = `${from.toLocaleDateString([], { month: 'short', day: 'numeric' })} – ${addDays(to, -1).toLocaleDateString([], sameMonth ? { day: 'numeric' } : { month: 'short', day: 'numeric' })}`;
+  const posts = await fetchPosts(from, to);
+  const byDay = {};
+  posts.forEach((p) => (byDay[dayKey(new Date(p.scheduled_at))] ||= []).push(p));
+  const days = [...Array(7)].map((_, i) => addDays(from, i));
+  const box = $('#cal-week');
+  if (isPhone()) {
+    box.className = 'week';
+    box.innerHTML = days.map((d) => {
+      const list = byDay[dayKey(d)] || [];
+      return `<div class="wk-col ${dayKey(d) === today ? 'today' : ''}" data-drop-day="${d.toISOString()}">
+        <div class="wk-head"><button type="button" class="wk-day" data-open-day="${d.toISOString()}"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b></button><small>${list.length ? `${list.length} post${list.length > 1 ? 's' : ''}` : ''}</small></div>
+        <div class="wk-list">${list.map(postCard).join('')}
+          <a class="wk-add" href="${composeAt(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10))}">+ Add</a></div>
+      </div>`;
+    }).join('');
+  } else {
+    box.className = 'week wgrid';
+    const cell = {};
+    posts.forEach((p) => { const d = new Date(p.scheduled_at); (cell[`${dayKey(d)}|${d.getHours()}`] ||= []).push(p); });
+    let html = `<div class="wg-row wg-head"><span></span>${days.map((d) => {
+      const n = (byDay[dayKey(d)] || []).length;
+      return `<button type="button" class="wg-day${dayKey(d) === today ? ' today' : ''}" data-open-day="${d.toISOString()}" data-drop-day="${d.toISOString()}" title="Open this day">
+        <span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b><small>${n ? `${n} post${n > 1 ? 's' : ''}` : ''}</small></button>`;
+    }).join('')}</div>`;
+    for (let h = 0; h < 24; h++) {
+      const has = days.some((d) => cell[`${dayKey(d)}|${h}`]);
+      html += `<div class="wg-row${has ? ' has' : ''}" data-h="${h}"><span class="wg-time">${hourName(h)}</span>${days.map((d) => {
+        const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h);
+        const list = cell[`${dayKey(d)}|${h}`] || [];
+        return `<div class="wg-cell${dayKey(d) === today ? ' today' : ''}" data-slot="${at.toISOString()}">${list.map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>
+          ${thumb(p, 'chip-thumb')}<span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
+          <span class="text">${esc(label(p))}</span></span></div>`).join('')}</div>`;
+      }).join('')}</div>`;
+    }
+    box.innerHTML = html;
+  }
+  box.onclick = (e) => {
+    if (dragJustEnded()) return;
+    const c = e.target.closest('.pcard, .chip');
+    if (c) return openPost(c.dataset.id);
+    const open = e.target.closest('[data-open-day]');
+    if (open) return openDay(new Date(open.dataset.openDay));
+    const slot = e.target.closest('.wg-cell');
+    if (slot) location.hash = composeAt(new Date(slot.dataset.slot));
+  };
+  jump();
+}
+
+// Year view: 12 small months with how many posts each day has. Tap a day to open it.
+async function renderYear(today, jump) {
+  $('#cal-title').textContent = String(calYear);
+  const from = new Date(calYear, 0, 1), to = new Date(calYear + 1, 0, 1);
+  const times = await api(`/posts/times?from=${from.toISOString()}&to=${to.toISOString()}`);
+  const count = {};
+  times.forEach((t) => { const k = dayKey(new Date(t)); count[k] = (count[k] || 0) + 1; });
+  const max = Math.max(1, ...Object.values(count));
+  let html = '';
+  for (let mo = 0; mo < 12; mo++) {
+    const first = new Date(calYear, mo, 1);
+    const lead = (first.getDay() + 6) % 7;
+    const len = new Date(calYear, mo + 1, 0).getDate();
+    const total = [...Array(len)].reduce((n, _, i) => n + (count[dayKey(new Date(calYear, mo, i + 1))] || 0), 0);
+    html += `<div class="yr-month"><button type="button" class="yr-name" data-month="${mo}">${first.toLocaleDateString([], { month: 'long' })}<small>${total ? `${total} post${total > 1 ? 's' : ''}` : ''}</small></button>
+      <div class="yr-grid">${WEEKDAYS.map((w) => `<span class="yr-wd">${w[0]}</span>`).join('')}${'<span></span>'.repeat(lead)}${[...Array(len)].map((_, i) => {
+        const d = new Date(calYear, mo, i + 1);
+        const n = count[dayKey(d)] || 0;
+        const lvl = n ? Math.min(4, Math.ceil((n / max) * 4)) : 0;
+        return `<button type="button" class="yr-day lvl${lvl}${dayKey(d) === today ? ' today' : ''}" data-open-day="${d.toISOString()}" title="${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}: ${n} post${n === 1 ? '' : 's'}">${i + 1}</button>`;
+      }).join('')}</div></div>`;
+  }
+  $('#cal-year').innerHTML = html;
+  $('#cal-year').onclick = (e) => {
+    const d = e.target.closest('[data-open-day]');
+    if (d) return openDay(new Date(d.dataset.openDay));
+    const m = e.target.closest('[data-month]');
+    if (m) { calMonth = new Date(calYear, Number(m.dataset.month), 1); calMode = 'month'; try { localStorage.setItem('calMode', calMode); } catch { /* */ } jumpToToday = true; renderCalendar(); }
+  };
+  jump();
+}
+
+// ---------- Drag a post to a new day or time ----------
+// Mac: press and drag. iPhone: press and hold for a moment, then drag.
+// Drop on a time row (Day view, Week on the Mac) = that time. Drop on a day (Month, Week on the
+// iPhone, a day's name) = that day, same time. In Day view, drop on ‹ or › for the day before or after.
+let drag = null;
+let dragEndedAt = 0;
+function dragJustEnded() { return Date.now() - dragEndedAt < 400; }
+function dropTargetAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  const nav = el.closest('#cal-prev, #cal-next');
+  if (nav && mode() === 'day') return nav;
+  return el.closest('[data-slot], [data-drop-day]');
+}
+function newTimeFor(target, oldIso) {
+  const old = new Date(oldIso);
+  if (target.id === 'cal-prev' || target.id === 'cal-next') return addDays(old, target.id === 'cal-prev' ? -1 : 1);
+  if (target.dataset.slot) return new Date(target.dataset.slot);
+  const d = new Date(target.dataset.dropDay);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), old.getHours(), old.getMinutes());
+}
+function startDrag(card, x, y) {
+  const r = card.getBoundingClientRect();
+  const ghost = card.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.removeAttribute('data-move');
+  Object.assign(ghost.style, { width: `${Math.min(r.width, 260)}px`, left: `${x}px`, top: `${y}px` });
+  document.body.appendChild(ghost);
+  card.classList.add('drag-from');
+  document.body.classList.add('dragging');
+  $('#hover-card').hidden = true;
+  drag.on = true; drag.ghost = ghost; drag.dx = Math.min(x - r.left, 120); drag.dy = y - r.top;
+  if (navigator.vibrate) navigator.vibrate(15);
+  moveDrag(x, y);
+}
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y;
+  drag.ghost.style.transform = `translate(${-drag.dx}px, ${-drag.dy}px) rotate(-1.5deg)`;
+  drag.ghost.style.left = `${x}px`; drag.ghost.style.top = `${y}px`;
+  const t = dropTargetAt(x, y);
+  if (t !== drag.target) {
+    drag.target?.classList.remove('drop-here');
+    drag.target = t;
+    t?.classList.add('drop-here');
+    const tip = t ? newTimeFor(t, drag.at) : null;
+    drag.ghost.dataset.when = tip ? tip.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  }
+  // Near the top or bottom of the screen: scroll so you can reach other times.
+  const edge = 70, bar = stickyTop() + ($('#view-calendar > .view-head')?.offsetHeight || 0);
+  drag.scroll = y < bar + edge ? -12 : y > innerHeight - edge ? 12 : 0;
+  if (drag.scroll && !drag.scrolling) {
+    drag.scrolling = true;
+    const tick = () => {
+      if (!drag?.on || !drag.scroll) { if (drag) drag.scrolling = false; return; }
+      scrollBy(0, drag.scroll); moveDrag(drag.x, drag.y); requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+}
+async function endDrag(cancel) {
+  const d = drag;
+  drag = null;
+  clearTimeout(d?.hold);
+  if (!d?.on) return;
+  dragEndedAt = Date.now();
+  d.ghost.remove();
+  d.card.classList.remove('drag-from');
+  d.target?.classList.remove('drop-here');
+  document.body.classList.remove('dragging');
+  if (cancel || !d.target) return;
+  const when = newTimeFor(d.target, d.at);
+  if (when.getTime() === new Date(d.at).getTime()) return;
+  if (when < Date.now() + 60e3) { banner('That time has already passed. Drag it to a later time.', true); return; }
+  await movePost(d.id, d.at, when);
+}
+async function movePost(id, fromIso, when, undo = false) {
+  try {
+    await api(`/posts/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduledAt: when.toISOString() }) });
+  } catch (e) { banner(e.message, true); renderCalendar(); return; }
+  const b = $('#banner');
+  b.className = 'banner'; b.hidden = false;
+  b.innerHTML = undo ? 'Moved back.' : `Moved to ${esc(when.toLocaleString([], { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. <button type="button" class="linkish" id="undo-move">Undo</button>`;
+  if (!undo) $('#undo-move').onclick = () => movePost(id, when.toISOString(), new Date(fromIso), true);
+  renderCalendar();
+}
+function cardFor(e) {
+  if ($('#view-calendar').hidden) return null;
+  const c = e.target.closest('#cal-days [data-move], #cal-week [data-move], #cal-dayview [data-move]');
+  return c;
+}
+// Mouse (Mac)
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || e.button !== 0) return;
+  const card = cardFor(e);
+  if (!card) return;
+  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: e.clientX, sy: e.clientY, on: false };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerType === 'touch') return;
+  if (!drag.on && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) { getSelection()?.removeAllRanges(); startDrag(drag.card, e.clientX, e.clientY); }
+  if (drag.on) { e.preventDefault(); moveDrag(e.clientX, e.clientY); }
+});
+document.addEventListener('pointerup', (e) => { if (drag && e.pointerType !== 'touch') endDrag(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.on) endDrag(true); });
+// Touch (iPhone): hold still for a moment to pick the post up, so normal scrolling still works.
+document.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) { if (drag) endDrag(true); return; }
+  const card = cardFor(e);
+  if (!card) return;
+  const t = e.touches[0];
+  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: t.clientX, sy: t.clientY, on: false, touch: true };
+  drag.hold = setTimeout(() => { if (drag && !drag.on) startDrag(card, drag.sx, drag.sy); }, 380);
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!drag?.touch) return;
+  const t = e.touches[0];
+  if (!drag.on) {
+    if (Math.hypot(t.clientX - drag.sx, t.clientY - drag.sy) > 10) { clearTimeout(drag.hold); drag = null; } // scrolling
+    return;
+  }
+  e.preventDefault();
+  moveDrag(t.clientX, t.clientY);
+}, { passive: false });
+document.addEventListener('touchend', () => { if (drag?.touch) endDrag(false); });
+document.addEventListener('touchcancel', () => { if (drag?.touch) endDrag(true); });
+document.addEventListener('contextmenu', (e) => { if (drag || cardFor(e)) e.preventDefault(); });
 
 // Mac: hovering a post in the month view shows a bigger preview with the full caption.
 function attachHoverPreview(posts) {
@@ -444,8 +709,10 @@ async function renderCompose(dateIso, clipId) {
         ${icon(a.platform)}${esc(a.username ? '@' + a.username : a.name)}</label>`).join('')
     : `<span class="muted">No accounts yet. <a href="#accounts">Connect one first.</a></span>`;
   let when = dateIso ? new Date(dateIso) : new Date(Date.now() + 3600e3);
-  if (dateIso) when.setHours(9, 0, 0, 0);
+  if (!dateIso) when.setMinutes(0, 0, 0); // the next whole hour
+  if (dateIso && !when.getHours() && !when.getMinutes()) when.setHours(9, 0, 0, 0); // a whole day picked: 9 AM
   form.scheduledAt.value = toLocalInput(when);
+  resetTimes();
   $('#compose-msg').textContent = '';
   composeClip = null;
   if (clipId) {
@@ -687,10 +954,67 @@ function checkTikTok() {
   say('');
 }
 
+// ---------- Several times (New post) ----------
+// One post can go out at several times a day, and repeat every day or every week.
+// Each time becomes its own post on the calendar (same photo or video, same words).
+function addTimeRow(value) {
+  const row = document.createElement('div');
+  row.className = 'time-row';
+  row.innerHTML = '<input type="time" required aria-label="Another time"><button type="button" class="btn ghost" aria-label="Remove this time">✕</button>';
+  const base = form.scheduledAt.value ? new Date(form.scheduledAt.value) : new Date();
+  const last = [...document.querySelectorAll('#more-times input')].pop()?.value || (form.scheduledAt.value || '').slice(11, 16);
+  if (!value && last) { const [h, m] = last.split(':').map(Number); value = `${String(Math.min(23, h + 3)).padStart(2, '0')}:${String(m).padStart(2, '0')}`; }
+  row.querySelector('input').value = value || toLocalInput(base).slice(11, 16);
+  row.querySelector('button').onclick = () => { row.remove(); showTimes(); };
+  row.querySelector('input').oninput = showTimes;
+  $('#more-times').appendChild(row);
+  showTimes();
+}
+// Every time picked, oldest first, as Date objects.
+function pickedTimes() {
+  if (!form.scheduledAt.value) return [];
+  const first = new Date(form.scheduledAt.value);
+  const clock = [[first.getHours(), first.getMinutes()]];
+  document.querySelectorAll('#more-times input').forEach((i) => { if (i.value) clock.push(i.value.split(':').map(Number)); });
+  const rep = $('#repeat').value;
+  const n = rep === '1' ? 1 : Number(rep.slice(1));
+  const step = rep[0] === 'w' ? 7 : 1;
+  const out = new Map();
+  for (let k = 0; k < n; k++) {
+    for (const [h, m] of clock) {
+      const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + k * step, h, m);
+      out.set(d.getTime(), d);
+    }
+  }
+  return [...out.values()].sort((a, b) => a - b);
+}
+function showTimes() {
+  const list = pickedTimes();
+  const extra = document.querySelectorAll('#more-times input').length;
+  const btn = $('#compose-form button[type="submit"]');
+  if (list.length <= 1) { $('#times-summary').textContent = ''; btn.textContent = 'Schedule'; return; }
+  const clocks = [...new Set(list.map((d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })))];
+  const days = new Set(list.map((d) => dayKey(d))).size;
+  const fmtD = (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  $('#times-summary').textContent = `This makes ${list.length} posts: ${clocks.join(', ')}${days > 1 ? `, on ${days} days, ${fmtD(list[0])} to ${fmtD(list[list.length - 1])}` : `, on ${fmtD(list[0])}`}.${list.length > 100 ? ' That is too many. The most is 100.' : ''}`;
+  btn.textContent = `Schedule ${list.length} posts`;
+  $('#add-time').textContent = extra ? '+ Add another time' : '+ Add another time that day';
+}
+function resetTimes() { $('#more-times').innerHTML = ''; $('#repeat').value = '1'; showTimes(); }
+$('#add-time').onclick = () => addTimeRow();
+$('#repeat').onchange = showTimes;
+form.scheduledAt.addEventListener('input', showTimes);
+
 async function submitPost(now) {
   const fd = new FormData(form);
-  const when = now ? new Date() : new Date(form.scheduledAt.value);
-  fd.set('scheduledAt', when.toISOString());
+  const times = now ? [new Date()] : pickedTimes();
+  const when = times[0] || new Date(NaN);
+  fd.set('scheduledAt', isNaN(when) ? '' : when.toISOString());
+  if (!now && times.length > 1) {
+    if (times.length > 100) { $('#compose-msg').textContent = 'That is more than 100 posts. Pick fewer times or days.'; return; }
+    if (times[0] < Date.now() - 60e3) { $('#compose-msg').textContent = 'The first time has already passed. Pick a later time.'; return; }
+    fd.set('scheduledAts', JSON.stringify(times.map((d) => d.toISOString())));
+  }
   if (!form.media.files[0]) fd.delete('media');
   if (!form.media.files[0] && composeClip) fd.set('clipId', composeClip.id);
   fd.set('look', lookState.look);
@@ -700,8 +1024,10 @@ async function submitPost(now) {
   msg.textContent = 'Saving…';
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
-    await api('/posts', { method: 'POST', body: fd });
+    const made = await api('/posts', { method: 'POST', body: fd });
     form.reset();
+    resetTimes();
+    if (made.created > 1) nextBanner = `Scheduled ${made.created} posts. Drag any of them on the calendar to change its day or time.`;
     composeClip = null;
     showComposeClip();
     showLook();
