@@ -819,7 +819,7 @@ async function refreshLookPreview() {
     if (after.dataset.url) URL.revokeObjectURL(after.dataset.url);
     after.dataset.url = URL.createObjectURL(blob);
     after.src = after.dataset.url;
-    msg.textContent = form.media.files[0]?.type.startsWith('image') ? '' : 'One moment from the video. The whole video gets the same look before it posts.';
+    msg.textContent = /^image\/(jpeg|png)$/.test(form.media.files[0]?.type || '') ? '' : 'One moment from the video. The whole video gets the same look before it posts.';
   } catch (err) {
     if (run === lookPreviewRun) msg.textContent = err.message;
   } finally {
@@ -836,7 +836,7 @@ function showComposeClip() {
   box.querySelector('b').textContent = composeClip.title;
   box.querySelector('small').textContent = `Clip · ${Math.round(composeClip.length)} seconds · vertical 9:16`;
 }
-form.media.addEventListener('change', () => { if (form.media.files[0] && composeClip) { composeClip = null; showComposeClip(); } showLook(); });
+form.media.addEventListener('change', () => { if (form.media.files[0] && composeClip) { composeClip = null; showComposeClip(); } $('#gif-note').hidden = form.media.files[0]?.type !== 'image/gif'; showLook(); });
 $('#compose-clip-remove').onclick = () => { composeClip = null; showComposeClip(); updatePreview(); showLook(); };
 
 function updatePreview() {
@@ -1025,7 +1025,7 @@ async function submitPost(now) {
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
     const made = await api('/posts', { method: 'POST', body: fd });
-    form.reset();
+    form.reset(); $('#gif-note').hidden = true;
     resetTimes();
     if (made.created > 1) nextBanner = `Scheduled ${made.created} posts. Drag any of them on the calendar to change its day or time.`;
     composeClip = null;
