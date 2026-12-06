@@ -71,3 +71,25 @@ test('calendar page has the Day and Year views and the extra times', async () =>
   assert.match(page, /id="add-time"/);
   assert.match(page, /id="repeat"/);
 });
+
+test('Duplicate makes a waiting copy, also of a post that already went out', async () => {
+  const id = db.prepare("INSERT INTO posts (caption, scheduled_at, media_file, media_type, title) VALUES ('Old one', '2026-01-01T15:00:00.000Z', 'x.jpg', 'image', 'T')").run().lastInsertRowid;
+  db.prepare("INSERT INTO post_targets (post_id, account_id, status, external_post_id) VALUES (?,?, 'published', 'E1')").run(id, fb);
+  let r = await fetch(`${base}/api/posts/${id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  let copy = await r.json();
+  assert.strictEqual(r.status, 201, JSON.stringify(copy));
+  assert.notStrictEqual(copy.id, id);
+  assert.ok(Date.parse(copy.scheduled_at) > Date.now());
+  assert.strictEqual(new Date(copy.scheduled_at).getUTCHours(), 16); // an hour after, on a day still ahead
+  assert.deepStrictEqual(copy.targets.map((t) => t.status), ['scheduled']);
+  assert.strictEqual(copy.caption, 'Old one');
+  assert.strictEqual(copy.media_file, 'x.jpg');
+  assert.strictEqual(copy.title, 'T');
+  // To a picked time.
+  r = await fetch(`${base}/api/posts/${id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduledAt: day(9, 20) }) });
+  copy = await r.json();
+  assert.strictEqual(copy.scheduled_at, day(9, 20));
+  // Not to the past.
+  r = await fetch(`${base}/api/posts/${id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduledAt: '2020-01-01T00:00:00Z' }) });
+  assert.strictEqual(r.status, 400);
+});

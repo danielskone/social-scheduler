@@ -613,6 +613,34 @@ api.patch('/posts/:id', (req, res) => {
   res.json(loadPost(post.id));
 });
 
+// Duplicate on the Calendar: a new copy of a post (same file, words and accounts), waiting to go out.
+// Without a time it goes an hour after the original, or for a post that already went out,
+// the next day at the same time that is still ahead.
+api.post('/posts/:id/duplicate', (req, res) => {
+  const post = loadPost(req.params.id);
+  if (!post) return res.status(404).json({ error: 'Not found' });
+  let at;
+  if (req.body?.scheduledAt) {
+    if (isNaN(Date.parse(req.body.scheduledAt))) return res.status(400).json({ error: 'Invalid date.' });
+    at = new Date(req.body.scheduledAt);
+    if (at < Date.now() - 60e3) return res.status(400).json({ error: 'That time has already passed. Pick a later time.' });
+  } else {
+    at = new Date(Date.parse(post.scheduled_at) + 3600e3);
+    while (at < Date.now() + 5 * 60e3) at = new Date(at.getTime() + 864e5);
+  }
+  if (!post.targets.length) return res.status(400).json({ error: 'This post has no accounts to copy.' });
+  const id = db.transaction(() => {
+    const { lastInsertRowid } = db.prepare(`INSERT INTO posts (caption, media_file, media_type, scheduled_at, media_source_url, title, look, remove_text, tiktok)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(post.caption, post.media_file, post.media_type, at.toISOString(), post.media_source_url ?? null,
+      post.title ?? null, post.look ?? null, post.remove_text ? 1 : 0, post.tiktok ?? null);
+    const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
+    [...new Set(post.targets.map((t) => t.account_id))].forEach((a) => ins.run(lastInsertRowid, a));
+    return lastInsertRowid;
+  })();
+  look.work().catch(() => {});
+  res.status(201).json(loadPost(id));
+});
+
 api.post('/posts/:id/retry', (req, res) => {
   db.prepare(`UPDATE post_targets SET status='scheduled', error=NULL, attempts=0, retry_at=NULL WHERE post_id=? AND status='failed'`).run(req.params.id);
   db.prepare(`UPDATE posts SET scheduled_at=? WHERE id=?`).run(new Date().toISOString(), req.params.id);
