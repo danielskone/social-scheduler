@@ -271,11 +271,14 @@ async function renderOverview() {
 
 // A post can be dragged to a new time until it has started going out.
 const canMove = (p) => p.targets.length > 0 && p.targets.every((t) => t.status === 'scheduled' || t.status === 'failed');
-const moveAttr = (p) => (canMove(p) ? ` data-move="1" data-at="${p.scheduled_at}"` : '');
+// Every post can be dragged: one that hasn't gone out moves, one that already went out makes a copy.
+// The little Duplicate button (shows when you point at a post on the Mac) makes a copy right away.
+const moveAttr = (p) => `${canMove(p) ? ' data-move="1"' : ''} data-at="${p.scheduled_at}"`;
+const dupBtn = (p) => `<span class="dup" data-dup="${p.id}" role="button" tabindex="0" title="Duplicate: make a copy of this post">⧉<i> Duplicate</i></span>`;
 function postCard(p) {
   const st = overallStatus(p);
   return `<button class="pcard ${st}" data-id="${p.id}"${moveAttr(p)}>
-    ${thumb(p, 'pc-thumb')}
+    ${dupBtn(p)}${thumb(p, 'pc-thumb')}
     <span class="pc-body">
       <span class="pc-top"><b>${fmtTime(p.scheduled_at)}</b><span class="pc-icons">${platformsOf(p).map(icon).join('')}</span></span>
       <span class="pc-text">${esc(label(p))}</span>
@@ -313,7 +316,7 @@ async function renderCalendar() {
       const items = byDay[dayKey(d)] || [];
       html += `<div class="day ${d.getMonth() !== calMonth.getMonth() ? 'other' : ''} ${dayKey(d) === today ? 'today' : ''}" data-date="${d.toISOString()}" data-drop-day="${d.toISOString()}">
         <div class="day-head"><button type="button" class="num" data-open-day="${d.toISOString()}" title="Open this day">${d.getDate()}</button>${items.length ? `<span class="day-count">${items.length}</span>` : ''}</div>
-        ${items.slice(0, MAX).map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>
+        ${items.slice(0, MAX).map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>${dupBtn(p)}
           ${thumb(p, 'chip-thumb')}
           <span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
           <span class="text">${esc(label(p))}</span></span>
@@ -365,7 +368,7 @@ async function renderDay(today, jump) {
   posts.forEach((p) => { const d = new Date(p.scheduled_at); (bySlot[d.getHours() * 2 + (d.getMinutes() >= 30 ? 1 : 0)] ||= []).push(p); });
   const nowSlot = dayKey(from) === today ? new Date().getHours() * 2 + (new Date().getMinutes() >= 30 ? 1 : 0) : -1;
   let html = `<div class="dv-head${dayKey(from) === today ? ' today' : ''}"><b>${posts.length ? `${posts.length} post${posts.length > 1 ? 's' : ''}` : 'No posts yet'}</b>
-    <span class="muted small">Drag a post up or down to change its time. Drag it onto ‹ or › to move it a day.</span></div>`;
+    <span class="muted small">Drag a post up or down to change its time. Hold it over ‹ or › to go to another day.</span></div>`;
   for (let i = 0; i < 48; i++) {
     const at = new Date(from.getFullYear(), from.getMonth(), from.getDate(), Math.floor(i / 2), (i % 2) * 30);
     const list = bySlot[i] || [];
@@ -419,7 +422,7 @@ async function renderWeek(today, jump) {
       html += `<div class="wg-row${has ? ' has' : ''}" data-h="${h}"><span class="wg-time">${hourName(h)}</span>${days.map((d) => {
         const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h);
         const list = cell[`${dayKey(d)}|${h}`] || [];
-        return `<div class="wg-cell${dayKey(d) === today ? ' today' : ''}" data-slot="${at.toISOString()}">${list.map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>
+        return `<div class="wg-cell${dayKey(d) === today ? ' today' : ''}" data-slot="${at.toISOString()}">${list.map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>${dupBtn(p)}
           ${thumb(p, 'chip-thumb')}<span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
           <span class="text">${esc(label(p))}</span></span></div>`).join('')}</div>`;
       }).join('')}</div>`;
@@ -473,7 +476,8 @@ async function renderYear(today, jump) {
 // ---------- Drag a post to a new day or time ----------
 // Mac: press and drag. iPhone: press and hold for a moment, then drag.
 // Drop on a time row (Day view, Week on the Mac) = that time. Drop on a day (Month, Week on the
-// iPhone, a day's name) = that day, same time. In Day view, drop on ‹ or › for the day before or after.
+// iPhone, a day's name) = that day, same time. Hold a post over ‹ or › to turn to the day, week,
+// month or year before or after, then drop it there. Hold Option (Alt) while dragging to make a copy.
 let drag = null;
 let dragEndedAt = 0;
 function dragJustEnded() { return Date.now() - dragEndedAt < 400; }
@@ -481,12 +485,12 @@ function dropTargetAt(x, y) {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
   const nav = el.closest('#cal-prev, #cal-next');
-  if (nav && mode() === 'day') return nav;
+  if (nav) return nav;
   return el.closest('[data-slot], [data-drop-day]');
 }
 function newTimeFor(target, oldIso) {
   const old = new Date(oldIso);
-  if (target.id === 'cal-prev' || target.id === 'cal-next') return addDays(old, target.id === 'cal-prev' ? -1 : 1);
+  if (target.id === 'cal-prev' || target.id === 'cal-next') return null; // turns the page, doesn't drop
   if (target.dataset.slot) return new Date(target.dataset.slot);
   const d = new Date(target.dataset.dropDay);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate(), old.getHours(), old.getMinutes());
@@ -496,9 +500,10 @@ function startDrag(card, x, y) {
   const ghost = card.cloneNode(true);
   ghost.classList.add('drag-ghost');
   ghost.removeAttribute('data-move');
+  ghost.querySelector('.dup')?.remove();
   Object.assign(ghost.style, { width: `${Math.min(r.width, 260)}px`, left: `${x}px`, top: `${y}px` });
   document.body.appendChild(ghost);
-  card.classList.add('drag-from');
+  if (!drag.copy) card.classList.add('drag-from');
   document.body.classList.add('dragging');
   $('#hover-card').hidden = true;
   drag.on = true; drag.ghost = ghost; drag.dx = Math.min(x - r.left, 120); drag.dy = y - r.top;
@@ -510,12 +515,18 @@ function moveDrag(x, y) {
   drag.ghost.style.transform = `translate(${-drag.dx}px, ${-drag.dy}px) rotate(-1.5deg)`;
   drag.ghost.style.left = `${x}px`; drag.ghost.style.top = `${y}px`;
   const t = dropTargetAt(x, y);
-  if (t !== drag.target) {
+  if (t !== drag.target || drag.copy !== drag.shownCopy) {
     drag.target?.classList.remove('drop-here');
     drag.target = t;
+    drag.shownCopy = drag.copy;
     t?.classList.add('drop-here');
     const tip = t ? newTimeFor(t, drag.at) : null;
-    drag.ghost.dataset.when = tip ? tip.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    const isNav = t && (t.id === 'cal-prev' || t.id === 'cal-next');
+    drag.ghost.dataset.when = isNav ? (t.id === 'cal-prev' ? '‹ Going back…' : 'Going forward… ›')
+      : tip ? `${drag.copy ? 'Copy to ' : ''}${tip.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : '';
+    clearInterval(drag.flip);
+    // Held over ‹ or ›: turn the page every moment, so a post can go to any date.
+    if (isNav) drag.flip = setInterval(() => { if (drag?.on) { stepCalendar(t.id === 'cal-prev' ? -1 : 1); } }, 800);
   }
   // Near the top or bottom of the screen: scroll so you can reach other times.
   const edge = 70, bar = stickyTop() + ($('#view-calendar > .view-head')?.offsetHeight || 0);
@@ -533,6 +544,7 @@ async function endDrag(cancel) {
   const d = drag;
   drag = null;
   clearTimeout(d?.hold);
+  clearInterval(d?.flip);
   if (!d?.on) return;
   dragEndedAt = Date.now();
   d.ghost.remove();
@@ -541,9 +553,11 @@ async function endDrag(cancel) {
   document.body.classList.remove('dragging');
   if (cancel || !d.target) return;
   const when = newTimeFor(d.target, d.at);
-  if (when.getTime() === new Date(d.at).getTime()) return;
+  if (!when) return;
+  if (!d.copy && when.getTime() === new Date(d.at).getTime()) return;
   if (when < Date.now() + 60e3) { banner('That time has already passed. Drag it to a later time.', true); return; }
-  await movePost(d.id, d.at, when);
+  if (d.copy) await duplicatePost(d.id, when);
+  else await movePost(d.id, d.at, when);
 }
 async function movePost(id, fromIso, when, undo = false) {
   try {
@@ -555,22 +569,47 @@ async function movePost(id, fromIso, when, undo = false) {
   if (!undo) $('#undo-move').onclick = () => movePost(id, when.toISOString(), new Date(fromIso), true);
   renderCalendar();
 }
-function cardFor(e) {
-  if ($('#view-calendar').hidden) return null;
-  const c = e.target.closest('#cal-days [data-move], #cal-week [data-move], #cal-dayview [data-move]');
-  return c;
+// Makes a copy of a post. With no time, the copy goes an hour after the original
+// (for a post that already went out: the next day at that time).
+async function duplicatePost(id, when) {
+  let copy;
+  try {
+    copy = await api(`/posts/${id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(when ? { scheduledAt: when.toISOString() } : {}) });
+  } catch (e) { banner(e.message, true); return null; }
+  const b = $('#banner');
+  b.className = 'banner'; b.hidden = false;
+  b.innerHTML = `Copy made for ${esc(new Date(copy.scheduled_at).toLocaleString([], { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. Drag it to any day or time. <button type="button" class="linkish" id="undo-copy">Undo</button>`;
+  $('#undo-copy').onclick = async () => { await api(`/posts/${copy.id}`, { method: 'DELETE' }).catch(() => {}); banner('Copy removed.'); renderCalendar(); };
+  if (!when) { // show the copy: open the day or week it is on
+    const at = new Date(copy.scheduled_at);
+    calDay = startOfDay(at); calWeek = startOfWeek(at); calMonth = startOfMonth(at); calYear = at.getFullYear();
+  }
+  renderCalendar();
+  return copy;
 }
+// The Duplicate button on a post (Mac: shows when you point at the post).
+document.addEventListener('click', (e) => {
+  const d = e.target.closest('[data-dup]');
+  if (!d) return;
+  e.preventDefault(); e.stopPropagation();
+  duplicatePost(d.dataset.dup);
+}, true);
+function cardFor(e) {
+  if ($('#view-calendar').hidden || e.target.closest('[data-dup]')) return null;
+  return e.target.closest('#cal-days [data-at], #cal-week [data-at], #cal-dayview [data-at]');
+}
+const copyOnly = (card) => !card.dataset.move; // already went out: dragging makes a copy
 // Mouse (Mac)
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch' || e.button !== 0) return;
   const card = cardFor(e);
   if (!card) return;
-  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: e.clientX, sy: e.clientY, on: false };
+  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: e.clientX, sy: e.clientY, on: false, copy: copyOnly(card) || e.altKey };
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerType === 'touch') return;
   if (!drag.on && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) { getSelection()?.removeAllRanges(); startDrag(drag.card, e.clientX, e.clientY); }
-  if (drag.on) { e.preventDefault(); moveDrag(e.clientX, e.clientY); }
+  if (drag.on) { e.preventDefault(); drag.copy = copyOnly(drag.card) || e.altKey; moveDrag(e.clientX, e.clientY); }
 });
 document.addEventListener('pointerup', (e) => { if (drag && e.pointerType !== 'touch') endDrag(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.on) endDrag(true); });
@@ -580,7 +619,7 @@ document.addEventListener('touchstart', (e) => {
   const card = cardFor(e);
   if (!card) return;
   const t = e.touches[0];
-  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: t.clientX, sy: t.clientY, on: false, touch: true };
+  drag = { card, id: card.dataset.id, at: card.dataset.at, sx: t.clientX, sy: t.clientY, on: false, touch: true, copy: copyOnly(card) };
   drag.hold = setTimeout(() => { if (drag && !drag.on) startDrag(card, drag.sx, drag.sy); }, 380);
 }, { passive: true });
 document.addEventListener('touchmove', (e) => {
@@ -671,11 +710,29 @@ async function openPost(id) {
     <div class="row" style="margin-top:16px">
       ${editable || wordsOnly ? '<button class="btn primary" id="dlg-save">Save</button>' : ''}
       ${p.targets.some((t) => t.status === 'failed') ? '<button class="btn" id="dlg-retry">Retry failed</button>' : ''}
+      <button class="btn" id="dlg-dup">Duplicate</button>
       <button class="btn danger" id="dlg-delete">Delete</button>
       <button class="btn ghost" id="dlg-close">Close</button>
     </div>`;
   dlg.showModal(); dlg.scrollTop = 0; document.activeElement?.blur();
   $('#dlg-close').onclick = () => dlg.close();
+  // Duplicate: pick when the copy goes out (any day, even next year), then make it.
+  $('#dlg-dup').onclick = () => {
+    if ($('#dlg-dup-row')) return;
+    let at = new Date(Date.parse(p.scheduled_at) + 3600e3);
+    while (at < Date.now() + 5 * 60e3) at = new Date(at.getTime() + 864e5);
+    $('#dlg-dup').closest('.row').insertAdjacentHTML('beforebegin', `<div class="dlg-dup-row" id="dlg-dup-row"><label>Copy goes out <input type="datetime-local" id="dlg-dup-when" value="${toLocalInput(at)}"></label>
+      <button class="btn primary" id="dlg-dup-go">Make the copy</button></div>`);
+    $('#dlg-dup-go').onclick = async () => {
+      const when = new Date($('#dlg-dup-when').value);
+      if (isNaN(when)) return alert('Pick a day and time for the copy.');
+      if (await duplicatePost(id, when)) {
+        dlg.close();
+        calDay = startOfDay(when); calWeek = startOfWeek(when); calMonth = startOfMonth(when); calYear = when.getFullYear();
+        renderCalendar();
+      }
+    };
+  };
   $('#dlg-delete').onclick = async () => {
     const msg = p.targets.some((t) => t.status === 'published')
       ? 'Remove this from your calendar? (Anything already posted stays online.)' : 'Delete this scheduled post?';
