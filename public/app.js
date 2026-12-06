@@ -645,7 +645,9 @@ function attachHoverPreview(posts) {
     const chip = e.target.closest('.chip');
     clearTimeout(timer);
     if (!chip) { tip.hidden = true; return; }
+    if (drag) { tip.hidden = true; return; } // no preview while a post is picked up
     timer = setTimeout(() => {
+      if (drag) return;
       const p = byId[chip.dataset.id];
       if (!p) return;
       const st = overallStatus(p);
@@ -719,7 +721,9 @@ async function openPost(id) {
   // Duplicate: pick when the copy goes out (any day, even next year), then make it.
   $('#dlg-dup').onclick = () => {
     if ($('#dlg-dup-row')) return;
-    let at = new Date(Date.parse(p.scheduled_at) + 3600e3);
+    const orig = new Date(p.scheduled_at);
+    let at = new Date(orig.getTime() + 3600e3);
+    if (at.getDate() !== orig.getDate()) at = new Date(orig.getTime() - 3600e3);
     while (at < Date.now() + 5 * 60e3) at = new Date(at.getTime() + 864e5);
     $('#dlg-dup').closest('.row').insertAdjacentHTML('beforebegin', `<div class="dlg-dup-row" id="dlg-dup-row"><label>Copy goes out <input type="datetime-local" id="dlg-dup-when" value="${toLocalInput(at)}"></label>
       <button class="btn primary" id="dlg-dup-go">Make the copy</button></div>`);
