@@ -625,7 +625,10 @@ api.post('/posts/:id/duplicate', (req, res) => {
     at = new Date(req.body.scheduledAt);
     if (at < Date.now() - 60e3) return res.status(400).json({ error: 'That time has already passed. Pick a later time.' });
   } else {
-    at = new Date(Date.parse(post.scheduled_at) + 3600e3);
+    // An hour later on the same day (an hour earlier if that would go past midnight).
+    const orig = new Date(post.scheduled_at);
+    at = new Date(orig.getTime() + 3600e3);
+    if (at.getDate() !== orig.getDate()) at = new Date(orig.getTime() - 3600e3);
     while (at < Date.now() + 5 * 60e3) at = new Date(at.getTime() + 864e5);
   }
   if (!post.targets.length) return res.status(400).json({ error: 'This post has no accounts to copy.' });
