@@ -6,6 +6,10 @@
 // Reads the video's sound with ffmpeg, finds the parts where someone is talking, turns each
 // part into text with Whisper (runs on this computer, free), and measures how loud each half
 // second is. Prints {"at": seconds} lines while it works and writes the result to out.json.
+//
+// Long videos (two hours or more): every minute it saves what it has heard so far next to
+// out.json ("<out>.partial.json"). If the Mac restarts or the app stops in the middle, the next
+// run picks up from there instead of listening to the whole video again.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -75,15 +79,49 @@ function wordsFromTokens(tokens, text, start, end) {
 }
 
 const engine = loadEngine();
-const segments = [];
-const loudness = [];
+let segments = [];
+let loudness = [];
 let sumSq = 0;
 let inStep = 0;
 let pending = new Float32Array(0);
 let heard = 0;
 
+// ---------- Picking up where it left off ----------
+const partialFile = `${outFile}.partial.json`;
+const SAVE_EVERY = Number(process.env.SPEECH_SAVE_EVERY_MS) || 60e3;
+// Where to start (seconds), on a half second so the loudness list stays in step.
+let offset = 0;
+try {
+  const saved = JSON.parse(fs.readFileSync(partialFile, 'utf8'));
+  if (saved.model === MODEL && Boolean(saved.engine) === Boolean(engine.recognizer) && saved.offset > 0) {
+    offset = Math.floor(saved.offset * 2) / 2;
+    segments = (saved.segments || []).filter((s) => s.end <= offset);
+    loudness = (saved.loudness || []).slice(0, Math.round(offset * 2));
+    offset = loudness.length / 2; // the loudness list decides: never a gap or a double
+    heard = offset * RATE;
+  }
+} catch { /* nothing saved yet */ }
+const offsetSamples = offset * RATE;
+
+// Saves what's done so far. Speech the voice detector is still in the middle of isn't saved:
+// the next run starts again at the end of the last finished sentence, so no words are lost.
+let lastSave = Date.now();
+function saveProgress() {
+  lastSave = Date.now();
+  const lastEnd = segments.reduce((m, s) => Math.max(m, s.end), offset);
+  const talking = engine.vad && (engine.vad.isDetected() || !engine.vad.isEmpty());
+  let safe = Math.floor((talking ? Math.min(lastEnd, heard / RATE) : heard / RATE) * 2) / 2;
+  safe = Math.min(safe, loudness.length / 2);
+  if (safe <= offset) return;
+  const tmp = `${partialFile}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ model: MODEL, engine: Boolean(engine.recognizer), offset: safe, segments: segments.filter((s) => s.end <= safe), loudness: loudness.slice(0, Math.round(safe * 2)) }));
+    fs.renameSync(tmp, partialFile);
+  } catch { /* the disk may be full; the work goes on */ }
+}
+
 function decode(seg) {
-  const start = seg.start / RATE;
+  const start = (offsetSamples + seg.start) / RATE;
   const end = start + seg.samples.length / RATE;
   const stream = engine.recognizer.createStream();
   stream.acceptWaveform({ sampleRate: RATE, samples: seg.samples });
@@ -116,23 +154,28 @@ function accept(chunk) {
   drain();
 }
 
-const ff = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', video, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const ff = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', ...(offset ? ['-ss', String(offset)] : []), '-i', video, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let errText = '';
 ff.stderr.on('data', (d) => { errText = (errText + d).slice(-2000); });
 let leftover = Buffer.alloc(0);
 let lastReport = 0;
+let fresh = 0; // sound heard in this run
 ff.stdout.on('data', (buf) => {
   const b = leftover.length ? Buffer.concat([leftover, buf]) : buf;
   const usable = b.length - (b.length % 4);
   leftover = b.subarray(usable);
   const floats = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + usable));
   heard += floats.length;
+  fresh += floats.length;
   accept(floats);
   const at = Math.floor(heard / RATE);
   if (at - lastReport >= 5) { lastReport = at; process.stdout.write(`${JSON.stringify({ at })}\n`); }
+  if (Date.now() - lastSave >= SAVE_EVERY) saveProgress();
 });
+if (offset) process.stdout.write(`${JSON.stringify({ at: Math.floor(offset), resumed: true })}\n`);
 ff.on('close', (code) => {
-  if (code !== 0 && !heard) {
+  if (code !== 0 && !fresh) {
+    if (offset) { console.error(`Couldn't read the rest of the video. ${errText.trim()}`); process.exit(1); }
     fs.writeFileSync(outFile, JSON.stringify({ segments: [], loudness: [], noAudio: true, error: errText.trim() }));
     return;
   }
@@ -140,4 +183,5 @@ ff.on('close', (code) => {
   if (engine.vad) { engine.vad.flush(); drain(); }
   segments.sort((a, b) => a.start - b.start);
   fs.writeFileSync(outFile, JSON.stringify({ segments, loudness, speechReason: engine.reason || null }));
+  fs.rmSync(partialFile, { force: true });
 });
