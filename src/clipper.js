@@ -100,6 +100,8 @@ for (const j of db.prepare(`SELECT id, transcript FROM clip_jobs WHERE transcrip
   db.prepare(`UPDATE clips SET status='pending' WHERE job_id=? AND status='ready' AND captions <> 'none'`).run(j.id);
 }
 
+// Up to 50 clips from one video: a two hour talk or show has plenty of good moments.
+const MAX_CLIPS = 50;
 const LENGTHS = { short: [15, 35], medium: [30, 60], long: [55, 90] };
 const FRAMINGS = ['face', 'center', 'left', 'right', 'fit'];
 const CAPTIONS = ['bold', 'clean', 'none'];
@@ -167,15 +169,34 @@ async function ensureModels(setStep, words = 'fast') {
   }
 }
 
+// Listening workers still running. If the app stops, they stop too, so a restarted app never has
+// two of them working on the same video (the new one picks up from the saved progress).
+const workers = new Set();
+process.on('exit', () => { for (const w of workers) { try { w.kill(); } catch {} } });
+
+// "about 25 minutes left", from how fast the work has gone so far.
+function timeLeft(doneSoFar, total, startedAt, doneAtStart = 0) {
+  const spent = (Date.now() - startedAt) / 1000;
+  const done = doneSoFar - doneAtStart;
+  if (spent < 20 || done <= 0 || total <= doneSoFar) return '';
+  const left = ((total - doneSoFar) * spent) / done;
+  if (left < 90) return ' · about a minute left';
+  if (left < 3600) return ` · about ${Math.round(left / 60)} minutes left`;
+  const h = Math.floor(left / 3600), m = Math.round((left % 3600) / 60);
+  return ` · about ${h} hour${h === 1 ? '' : 's'}${m ? ` ${m} min` : ''} left`;
+}
+
 function transcribe(video, onAt = () => {}, out = path.join(path.dirname(video), 'speech.json'), words = 'fast') {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(__dirname, 'speech-worker.js'), ffmpegPath(), video, modelDir, out, words === 'best' ? 'best' : 'fast'], { stdio: ['ignore', 'pipe', 'pipe'] });
     try { os.setPriority(child.pid, 10); } catch {}
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-3000); });
-    child.stdout.on('data', (d) => String(d).split('\n').forEach((l) => { try { const m = JSON.parse(l); if (m.at != null) onAt(m.at); } catch {} }));
+    child.stdout.on('data', (d) => String(d).split('\n').forEach((l) => { try { const m = JSON.parse(l); if (m.at != null) onAt(m.at, m); } catch {} }));
     child.on('error', reject);
+    workers.add(child);
     child.on('close', () => {
+      workers.delete(child);
       try { resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); }
       catch { reject(new Error(`Couldn't listen to the video. ${err.trim().split('\n').slice(-2).join(' ')}`)); }
     });
@@ -273,7 +294,29 @@ function pickClips({ segments = [], loudness = [], duration, length = 'medium', 
     (c, p) => Math.abs(c.start - p.start) >= 3 && Math.abs(c.end - p.end) >= 3,
   ];
   const picked = [];
+  // Long videos (20 minutes or more): when clips score about the same, ones from parts of the
+  // video not used yet win, so a two hour show gives clips from start to end, not just the first
+  // half hour. A clearly better moment still wins even if it's close to another clip.
+  // The penalty is up to 8 points, less the further a clip is from the clips already picked.
+  const spreadGap = duration >= 1200 ? duration / count : 0;
   const fill = (candidates) => {
+    if (spreadGap) {
+      for (const ok of rules) {
+        while (picked.length < count) {
+          let best = null, bestScore = -Infinity;
+          for (const c of candidates) {
+            if (c.score <= bestScore) break; // sorted best first: nothing further can win
+            if (picked.includes(c) || !picked.every((p) => ok(c, p))) continue;
+            const nearest = picked.reduce((m, p) => Math.min(m, Math.abs(c.start - p.start)), Infinity);
+            const s = c.score - 8 * Math.max(0, 1 - nearest / spreadGap);
+            if (s > bestScore) { best = c; bestScore = s; }
+          }
+          if (!best) break;
+          picked.push(best);
+        }
+      }
+      return;
+    }
     for (const ok of rules) {
       for (const c of candidates) {
         if (picked.length >= count) return;
@@ -578,8 +621,15 @@ async function processJob(job) {
       try { await ensureModels((t) => step(t), settings.words); } catch (err) { note = `Couldn't download the speech model (${err.message}). Clips were picked without listening.`; }
     }
     step('Listening to the video and writing down every word…', 5);
+    const t0 = { at: null, time: 0 };
+    let resumed = false;
     transcript = info.hasAudio
-      ? await transcribe(job.source_file, (at) => step(`Listening… ${fmtDur(at)} of ${fmtDur(info.duration)}`, 5 + Math.round((at / info.duration) * 55)), undefined, settings.words)
+      ? await transcribe(job.source_file, (at, m = {}) => {
+        if (m.resumed) resumed = true;
+        if (t0.at == null || m.resumed) { t0.at = at; t0.time = Date.now(); }
+        const again = resumed ? ' (picked up where it left off)' : '';
+        step(`Listening… ${fmtDur(at)} of ${fmtDur(info.duration)}${again}${timeLeft(at, info.duration, t0.time, t0.at)}`, 5 + Math.round((at / info.duration) * 55));
+      }, undefined, settings.words)
       : { segments: [], loudness: [] };
     if (!info.hasAudio) note = 'This video has no sound, so clips were picked without captions.';
     else if (transcript.speechReason) note = `${transcript.speechReason} Clips were picked by energy, without captions.`;
@@ -605,9 +655,12 @@ async function renderPending(jobId) {
   const list = () => db.prepare(`SELECT * FROM clips WHERE job_id=? AND status IN ('pending','rendering') ORDER BY n`).all(jobId);
   let clip;
   const total = db.prepare('SELECT COUNT(*) AS n FROM clips WHERE job_id=?').get(jobId).n;
+  const startedAt = Date.now();
+  let doneAtStart = null;
   while ((clip = list()[0])) {
     const done = total - list().length;
-    setJob(jobId, { step: `Making clip ${done + 1} of ${total}…` });
+    if (doneAtStart == null) doneAtStart = done;
+    setJob(jobId, { step: `Making clip ${done + 1} of ${total}…${timeLeft(done, total, startedAt, doneAtStart)}` });
     db.prepare(`UPDATE clips SET status='rendering', error=NULL WHERE id=?`).run(clip.id);
     try {
       const old = [clip.file, clip.poster, clip.preview].filter(Boolean);
@@ -657,6 +710,23 @@ function fmtDur(s) {
 // ---------- API (/api/clips) ----------
 const router = express.Router();
 
+// Big enough for a long video straight from a camera or phone (two hours of 4K is about 50 GB).
+const MAX_UPLOAD = 100 * 1024 ** 3;
+const GB = 1024 ** 3;
+// Free space on the Mac's disk where clips are kept (null if the Mac can't say).
+function freeSpace(dir = clipsDir) {
+  try { const s = fs.statfsSync(dir); return s.bavail * s.bsize; } catch { return null; }
+}
+// A video needs room for itself, its clips and some to spare, or the Mac's disk fills up and
+// everything (posting too) stops working. Checked before the upload starts, from its size.
+const SPARE = 3 * GB;
+function roomFor(bytes, free = freeSpace()) {
+  if (free == null || !bytes) return null;
+  if (bytes + SPARE <= free) return null;
+  const need = Math.ceil((bytes + SPARE - free) / GB);
+  return `Your Mac needs about ${need} GB more free space for this video (it has ${(free / GB).toFixed(1)} GB free). Delete videos you are done with in Viral Clips, or empty the Trash, then try again.`;
+}
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => {
@@ -666,7 +736,7 @@ const upload = multer({
     },
     filename: (req, file, cb) => cb(null, `source${(path.extname(file.originalname) || '.mp4').toLowerCase().replace(/[^.\w]/g, '')}`),
   }),
-  limits: { fileSize: 8 * 1024 * 1024 * 1024 },
+  limits: { fileSize: MAX_UPLOAD },
   fileFilter: (req, file, cb) => cb(null, /^video\//.test(file.mimetype) || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.originalname)),
 });
 
@@ -695,7 +765,21 @@ router.get('/', (req, res) => {
   res.json(db.prepare('SELECT * FROM clip_jobs ORDER BY id DESC').all().map(jobOut));
 });
 
-router.post('/', upload.single('video'), async (req, res) => {
+const checkRoom = (req, res, next) => {
+  const why = roomFor(Number(req.headers['content-length']) || 0);
+  if (!why) return next();
+  res.set('Connection', 'close').status(507).json({ error: why });
+};
+const uploadVideo = (req, res, next) => upload.single('video')(req, res, (err) => {
+  if (!err) return next();
+  // (multer already deleted the half-uploaded file; its empty folder goes at the next start)
+  const msg = err.code === 'LIMIT_FILE_SIZE' ? 'That video is bigger than 100 GB. Export it a bit smaller (1080p is plenty for clips) and try again.'
+    : /ENOSPC/.test(err.code || err.message) ? "Your Mac's disk is full. Delete videos you are done with in Viral Clips, or empty the Trash, then try again."
+      : `The upload stopped (${err.message}). Try again.`;
+  res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 500).json({ error: msg });
+});
+
+router.post('/', checkRoom, uploadVideo, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Pick a video file first (MP4, MOV, M4V, WebM or MKV).' });
   const settings = readSettings(req.body);
   const name = String(req.body.name || path.parse(req.file.originalname).name || 'Video').trim().slice(0, 120);
@@ -712,7 +796,7 @@ const readSettings = (b = {}) => ({
   length: LENGTHS[b.length] ? b.length : 'medium',
   framing: FRAMINGS.includes(b.framing) ? b.framing : 'face',
   captions: CAPTIONS.includes(b.captions) ? b.captions : 'bold',
-  count: Math.max(1, Math.min(20, Number(b.count) || 8)),
+  count: Math.max(1, Math.min(MAX_CLIPS, Number(b.count) || 8)),
   words: b.words === 'best' ? 'best' : 'fast',
   look: LOOK_CHOICES.includes(b.look) ? b.look : 'hollywood',
   removeText: b.removeText === true || /^(1|true|on)$/.test(String(b.removeText || '')),
@@ -972,4 +1056,4 @@ function clipFinished(id) {
 
 const isBusy = () => Boolean(db.prepare(`SELECT 1 FROM clips WHERE status='rendering' UNION SELECT 1 FROM clip_jobs WHERE status='working' LIMIT 1`).get());
 
-module.exports = { SHAPES, sizeOf, videoFilter, remakeOnce, renderArgs, applyStarterFixes, checkFixRuns, isBusy, refreshPosts, clipFinished, router, serveFile, copyClipToMedia, markScheduled, start, work, pickClips, captionWords, groupWords, buildAss, firstSentence, probe, ffmpegPath, ensureModels, transcribe };
+module.exports = { MAX_CLIPS, roomFor, timeLeft, SHAPES, sizeOf, videoFilter, remakeOnce, renderArgs, applyStarterFixes, checkFixRuns, isBusy, refreshPosts, clipFinished, router, serveFile, copyClipToMedia, markScheduled, start, work, pickClips, captionWords, groupWords, buildAss, firstSentence, probe, ffmpegPath, ensureModels, transcribe };

@@ -360,6 +360,7 @@ if (require.main === module) {
   g.syncAll();
   setInterval(g.syncAll, 10 * 60e3).unref(); // trials that end, payments that fail
   const server = g.app.listen(port, process.env.SAAS_HOST || '127.0.0.1', () => console.log(`Viral Post (customer version) at ${g.publicUrl} (port ${port})`));
+  server.requestTimeout = 0; // big video uploads can take longer than Node's 5 minute limit
   const bye = () => { g.tenants.stopAll(); server.close(); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', bye);
   process.on('SIGINT', bye);

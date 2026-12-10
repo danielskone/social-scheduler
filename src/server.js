@@ -832,6 +832,13 @@ app.use((err, req, res, next) => {
 // Each app runs its own background work: Viral Post publishes posts, Viral Touch CRM runs
 // follow-ups, automations and emails, Viral Clips makes videos.
 // One program with no APP (customer copies) runs all of it.
+// Node stops any request that takes over 5 minutes, which cut off big uploads (a two hour video
+// is many GB). Uploads may now take as long as they need.
+function longUploads(server) {
+  server.requestTimeout = 0;
+  return server;
+}
+
 function startApp() {
   // The owner's copy on the sign-up site only shows the real data: the Mac's own programs
   // already publish posts and run the CRM, so it starts no background work (no double posting).
@@ -846,10 +853,12 @@ function startApp() {
   if (ownApp) require('./autoupdate').start(ownApp.key, { busy: () => (ownApp.key === 'clips' ? clipper.isBusy() : ownApp.key === 'scheduler' ? scheduler.isBusy() : false) });
   const port = ownApp && !process.env.PORT ? apps.portOf(ownApp) : config.port;
   const args = config.host ? [port, config.host] : [port];
-  app.listen(...args, () => console.log(`${ownApp ? ownApp.name : 'Viral Post'} running at http://localhost:${port}`));
+  const server = app.listen(...args, () => console.log(`${ownApp ? ownApp.name : 'Viral Post'} running at http://localhost:${port}`));
+  longUploads(server);
 }
 
 if (require.main === module) startApp();
 
 module.exports = app;
 module.exports.startApp = startApp;
+module.exports.longUploads = longUploads;
