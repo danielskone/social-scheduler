@@ -84,6 +84,15 @@ if (!db.prepare('PRAGMA table_info(clips)').all().some((c) => c.name === 'schedu
 }
 const LOOK_CHOICES = ['off', 'light', 'hollywood'];
 
+// Added later: captions typed line by line in the editor (each with its own time), the caption
+// look (size, place, color), and the post text people read under the video.
+{
+  const cols = db.prepare('PRAGMA table_info(clips)').all().map((c) => c.name);
+  if (!cols.includes('cap_lines')) db.exec('ALTER TABLE clips ADD COLUMN cap_lines TEXT');
+  if (!cols.includes('cap_style')) db.exec('ALTER TABLE clips ADD COLUMN cap_style TEXT');
+  if (!cols.includes('post_caption')) db.exec('ALTER TABLE clips ADD COLUMN post_caption TEXT');
+}
+
 // Saved transcripts, with music-note junk ("<0xAB>") taken out (also fixes videos done before).
 function readTranscript(json) {
   try { return cleanTranscript(JSON.parse(json || '{"segments":[]}')) || { segments: [] }; } catch { return { segments: [] }; }
@@ -102,6 +111,8 @@ for (const j of db.prepare(`SELECT id, transcript FROM clip_jobs WHERE transcrip
 
 // Up to 50 clips from one video: a two hour talk or show has plenty of good moments.
 const MAX_CLIPS = 50;
+// The reason shown on clips you made yourself with "Pick a part".
+const MINE = 'Picked by you';
 const LENGTHS = { short: [15, 35], medium: [30, 60], long: [55, 90] };
 const FRAMINGS = ['face', 'center', 'left', 'right', 'fit'];
 const CAPTIONS = ['bold', 'clean', 'none'];
@@ -389,14 +400,76 @@ const assTime = (t) => {
 };
 const assText = (s) => String(s).replace(/[{}]/g, '').replace(/\\/g, '');
 
-function buildAss(words, style, clipLen, shape = 'tall') {
+// Caption lines: what pops up on screen and when. Made from the heard words (each line keeps
+// its words' own times), or typed by hand in the clip editor (then each line's words share its time).
+function groupsToLines(groups, clipLen) {
+  return groups.map((g, gi) => {
+    const end = Math.min(clipLen, gi + 1 < groups.length ? Math.min(groups[gi + 1][0].start, g[g.length - 1].end + 0.7) : g[g.length - 1].end + 0.7);
+    return { start: +g[0].start.toFixed(2), end: +Math.max(g[0].start + 0.1, end).toFixed(2), text: g.map((w) => w.text).join(' '), words: g };
+  });
+}
+function spreadLine(line) {
+  const list = String(line.text || '').split(/\s+/).filter(Boolean);
+  const weight = (w) => w.replace(/[^\w]/g, '').length + 2;
+  const total = list.reduce((t, w) => t + weight(w), 0) || 1;
+  let t = line.start;
+  return list.map((w) => {
+    const d = ((line.end - line.start) * weight(w)) / total;
+    const word = { text: w, start: t, end: t + d };
+    t += d;
+    return word;
+  });
+}
+// The clip's caption lines as the editor shows them.
+function clipLines(clip, transcript) {
+  const len = clip.end - clip.start;
+  if (clip.cap_lines) { try { return JSON.parse(clip.cap_lines); } catch {} }
+  const words = captionWords(transcript.segments || [], clip.start, clip.end, clip.text_edited ? clip.text : null);
+  return groupsToLines(groupWords(words), len).map(({ start, end, text }) => ({ start, end, text }));
+}
+// Lines typed in the editor: cleaned, in order, inside the clip, no overlaps, empty ones dropped.
+function cleanLines(list, clipLen) {
+  if (!Array.isArray(list)) return null;
+  const out = list.slice(0, 500).map((l) => ({
+    start: Math.max(0, Math.min(clipLen, Number(l?.start) || 0)),
+    end: Math.max(0, Math.min(clipLen, Number(l?.end) || 0)),
+    text: assText(String(l?.text || '')).replace(/\s+/g, ' ').trim().slice(0, 200),
+  })).filter((l) => l.text).sort((a, b) => a.start - b.start);
+  out.forEach((l, i) => {
+    if (i + 1 < out.length) l.end = Math.min(l.end, out[i + 1].start);
+    if (l.end - l.start < 0.2) l.end = Math.min(clipLen, l.start + 0.2);
+    l.start = +l.start.toFixed(2); l.end = +l.end.toFixed(2);
+  });
+  return out;
+}
+
+// Caption look: size, where on screen, and the highlight color. "auto" = how it always looked.
+const CAP_SIZES = { small: 0.8, medium: 1, large: 1.25 };
+const CAP_PLACES = ['auto', 'top', 'middle', 'bottom'];
+// Colors in the caption file's own order (blue, green, red).
+const CAP_COLORS = { auto: null, yellow: '00E6FF', green: '00FF66', pink: 'A34FFF', blue: 'FFCC33', orange: '0095FF', red: '303BFF', white: 'FFFFFF' };
+function cleanCapStyle(b = {}) {
+  return {
+    size: CAP_SIZES[b.size] ? b.size : 'medium',
+    place: CAP_PLACES.includes(b.place) ? b.place : 'auto',
+    color: b.color in CAP_COLORS ? b.color : 'auto',
+  };
+}
+const readCapStyle = (json) => { try { return cleanCapStyle(JSON.parse(json || '{}')); } catch { return cleanCapStyle(); } };
+
+function buildAss(words, style, clipLen, shape = 'tall', opts = {}) {
   const bold = style === 'bold';
   const wide = shape === 'wide';
   const { W, H } = sizeOf(shape);
+  const cs = cleanCapStyle(opts);
   // Wide clips: smaller words near the bottom, so they don't cover faces.
-  const size = wide ? (bold ? 72 : 58) : (bold ? 92 : 74);
-  const marginV = wide ? (bold ? 110 : 70) : (bold ? 560 : 300);
+  const size = Math.round((wide ? (bold ? 72 : 58) : (bold ? 92 : 74)) * CAP_SIZES[cs.size]);
+  const alignment = { top: 8, middle: 5 }[cs.place] || 2;
+  const marginV = { top: wide ? 70 : 260, middle: 0, bottom: wide ? 50 : 200 }[cs.place] ?? (wide ? (bold ? 110 : 70) : (bold ? 560 : 300));
   const marginLR = wide ? 160 : 70;
+  // Bold: the word being said in the color (yellow unless picked). Clean: all words in the color (white unless picked).
+  const hi = CAP_COLORS[cs.color] || '00E6FF';
+  const base = !bold && CAP_COLORS[cs.color] ? CAP_COLORS[cs.color] : 'FFFFFF';
   const head = `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${W}
@@ -406,28 +479,29 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,Archivo Black,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,${bold ? 7 : 5},${bold ? 3 : 2},2,${marginLR},${marginLR},${marginV},1
+Style: Cap,Archivo Black,${size},&H00${base}&,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,${bold ? 7 : 5},${bold ? 3 : 2},${alignment},${marginLR},${marginLR},${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
-  const lines = [];
-  const groups = groupWords(words);
-  groups.forEach((g, gi) => {
-    const groupEnd = Math.min(clipLen, gi + 1 < groups.length ? Math.min(groups[gi + 1][0].start, g[g.length - 1].end + 0.7) : g[g.length - 1].end + 0.7);
+  const out = [];
+  const capLines = opts.lines ? opts.lines.map((l) => ({ ...l, words: spreadLine(l) })) : groupsToLines(groupWords(words), clipLen);
+  for (const line of capLines) {
+    const g = line.words;
+    if (!g.length) continue;
     g.forEach((w, wi) => {
-      const a = wi === 0 ? g[0].start : w.start;
-      const b = wi + 1 < g.length ? g[wi + 1].start : groupEnd;
+      const a = wi === 0 ? line.start : w.start;
+      const b = wi + 1 < g.length ? g[wi + 1].start : line.end;
       if (b - a < 0.02) return;
-      // Bold: every word in capitals, the word being said in yellow and a little bigger.
+      // Bold: every word in capitals, the word being said in color and a little bigger.
       const text = g.map((x, xi) => {
         const t = assText(bold ? x.text.toUpperCase() : x.text);
-        return bold && xi === wi ? `{\\c&H00E6FF&\\fscx108\\fscy108}${t}{\\c&HFFFFFF&\\fscx100\\fscy100}` : t;
+        return bold && xi === wi ? `{\\c&H${hi}&\\fscx108\\fscy108}${t}{\\c&H${base}&\\fscx100\\fscy100}` : t;
       }).join(' ');
-      lines.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Cap,,0,0,0,,${text}`);
+      out.push(`Dialogue: 0,${assTime(a)},${assTime(b)},Cap,,0,0,0,,${text}`);
     });
-  });
-  return head + lines.join('\n') + '\n';
+  }
+  return head + out.join('\n') + '\n';
 }
 
 // ---------- Making a clip ----------
@@ -539,11 +613,12 @@ async function renderClip(job, clip, transcript) {
   const plain = videoFilter(job, clip.framing, posExpr, extra, shape);
   let filter = plain;
   let assFile = null;
-  if (clip.captions !== 'none' && transcript.segments.length) {
-    const words = captionWords(transcript.segments, clip.start, clip.end, clip.text_edited ? clip.text : null);
-    if (words.length) {
+  const typed = clip.cap_lines ? (() => { try { return JSON.parse(clip.cap_lines); } catch { return null; } })() : null;
+  if (clip.captions !== 'none' && (typed || transcript.segments.length)) {
+    const words = typed ? [] : captionWords(transcript.segments, clip.start, clip.end, clip.text_edited ? clip.text : null);
+    if (words.length || typed?.length) {
       assFile = `clip-${clip.n}-${tag}.ass`;
-      fs.writeFileSync(path.join(dir, assFile), buildAss(words, clip.captions, len, shape));
+      fs.writeFileSync(path.join(dir, assFile), buildAss(words, clip.captions, len, shape, { ...readCapStyle(clip.cap_style), lines: typed }));
       filter = filter.replace(/\[v\]$/, `[pre];[pre]ass=filename='${assFile}':fontsdir='${escFilterPath(fontsDir)}'[v]`);
     }
   }
@@ -745,7 +820,7 @@ function clipOut(c) {
   const base = `/clipfile/${c.job_id}/`;
   return {
     id: c.id, job_id: c.job_id, n: c.n, start: c.start, end: c.end, length: +(c.end - c.start).toFixed(1),
-    score: c.score, reason: c.reason, title: c.title, caption: firstSentence(c.text, 300) || c.title, text: c.text, text_edited: Boolean(c.text_edited),
+    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption || firstSentence(c.text, 300) || c.title, post_caption: c.post_caption || '', cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
     framing: c.framing, shape: c.shape || 'tall', captions: c.captions, look: c.look || 'off', remove_text: Boolean(c.remove_text), audio_shift: c.audio_shift || 0, status: c.status, error: c.error, scheduled_at: c.scheduled_at || null,
     url: c.file ? base + c.file : null, poster_url: c.poster ? base + c.poster : null,
     preview_url: c.preview ? base + c.preview : (c.file ? base + c.file : null),
@@ -757,7 +832,10 @@ function jobOut(j) {
   return {
     id: j.id, name: j.name, duration: j.duration, width: j.width, height: j.height,
     settings: JSON.parse(j.settings || '{}'), status: j.status, step: j.step, progress: j.progress, error: j.error, note: j.note, created_at: j.created_at,
-    clips: db.prepare('SELECT * FROM clips WHERE job_id=? ORDER BY score DESC, n').all(j.id).map(clipOut),
+    // The whole video, for picking your own part with the scrub bar.
+    source_url: j.source_file && fs.existsSync(j.source_file) ? `/clipfile/${j.id}/${path.basename(j.source_file)}` : null,
+    // Clips you picked yourself come first, newest first; then the best moments.
+    clips: db.prepare(`SELECT * FROM clips WHERE job_id=? ORDER BY CASE WHEN reason=? THEN 0 ELSE 1 END, CASE WHEN reason=? THEN -n ELSE 0 END, score DESC, n`).all(j.id, MINE, MINE).map(clipOut),
   };
 }
 
@@ -858,9 +936,18 @@ function fixJob(j, wrong, right) {
   const changedIds = [];
   for (const c of clips) {
     const t = wordfix.fixText(c.text, wrong, right), n = wordfix.fixText(c.title, wrong, right);
+    const pc = wordfix.fixText(c.post_caption || '', wrong, right);
+    if (pc.count) db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(pc.text, c.id);
+    let typedFixed = 0;
+    if (c.cap_lines) {
+      try {
+        const ls = JSON.parse(c.cap_lines).map((l) => { const r = wordfix.fixText(l.text, wrong, right); typedFixed += r.count; return { ...l, text: r.text }; });
+        if (typedFixed) db.prepare('UPDATE clips SET cap_lines=? WHERE id=?').run(JSON.stringify(ls), c.id);
+      } catch { /* leave them */ }
+    }
     // Captions come from the transcript's words, so a clip whose part of the transcript changed is made again too.
     const heard = inTranscript && !c.text_edited && transcript.segments.some((s, i) => s.end > c.start && s.start < c.end && JSON.stringify(s.words || s.text) !== before[i]);
-    if (!t.count && !n.count && !heard) continue;
+    if (!t.count && !n.count && !heard && !typedFixed) continue;
     db.prepare(`UPDATE clips SET text=?, title=?, status=CASE WHEN status='rendering' THEN status ELSE 'pending' END, error=NULL WHERE id=?`)
       .run(t.text, (n.text || '').slice(0, 100) || c.title, c.id);
     changedIds.push(c.id);
@@ -932,6 +1019,13 @@ async function checkFixRuns() {
   }
 }
 
+// The clip's caption lines, for editing them one by one.
+router.get('/clip/:id/lines', (req, res) => {
+  const c = db.prepare('SELECT * FROM clips WHERE id=?').get(req.params.id);
+  if (!c) return res.status(404).json({ error: 'Clip not found.' });
+  res.json({ lines: clipLines(c, readTranscript(getJob(c.job_id)?.transcript)), edited: Boolean(c.cap_lines) });
+});
+
 router.get('/clip/:id', (req, res) => {
   const c = db.prepare('SELECT * FROM clips WHERE id=?').get(req.params.id);
   c ? res.json(clipOut(c)) : res.status(404).json({ error: 'Clip not found.' });
@@ -951,6 +1045,29 @@ router.delete('/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// "Pick a part": your own clip from any part of the video, chosen with the scrub bar.
+router.post('/:id/clip', (req, res) => {
+  const j = getJob(req.params.id);
+  if (!j) return res.status(404).json({ error: 'Not found' });
+  if (j.status !== 'ready') return res.status(409).json({ error: 'This video is still being worked on. Try again when its clips are ready.' });
+  const start = Math.max(0, Math.round(Number(req.body?.start) * 100) / 100);
+  const end = Math.round(Number(req.body?.end) * 100) / 100;
+  if (!(end > start) || (j.duration && end > j.duration + 0.5)) return res.status(400).json({ error: 'Check the start and end times.' });
+  if (end - start < 3) return res.status(400).json({ error: 'A clip needs to be at least 3 seconds long.' });
+  if (end - start > 180) return res.status(400).json({ error: 'Keep clips to 3 minutes or less (YouTube Shorts limit).' });
+  const settings = JSON.parse(j.settings || '{}');
+  const transcript = readTranscript(j.transcript);
+  const text = clipText(transcript.segments, start, end);
+  const n = (db.prepare('SELECT MAX(n) AS n FROM clips WHERE job_id=?').get(j.id).n || 0) + 1;
+  const title = String(req.body?.title || '').trim().slice(0, 100) || firstSentence(text) || `My clip ${fmtDur(start)}`;
+  const { lastInsertRowid: id } = db.prepare(`INSERT INTO clips (job_id, n, start, end, score, reason, title, text, framing, captions, look, remove_text, shape)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(j.id, n, start, end, null, MINE, title, text,
+    FRAMINGS.includes(settings.framing) ? settings.framing : 'face', CAPTIONS.includes(settings.captions) ? settings.captions : 'bold',
+    LOOK_CHOICES.includes(settings.look) ? settings.look : 'off', settings.removeText ? 1 : 0, SHAPES.includes(req.body?.shape) ? req.body.shape : SHAPES.includes(settings.shape) ? settings.shape : 'tall');
+  work();
+  res.status(201).json(clipOut(db.prepare('SELECT * FROM clips WHERE id=?').get(id)));
+});
+
 // Change a clip (start/end, framing, captions, words) and make it again.
 router.patch('/clip/:id', (req, res) => {
   const c = db.prepare('SELECT * FROM clips WHERE id=?').get(req.params.id);
@@ -968,8 +1085,28 @@ router.patch('/clip/:id', (req, res) => {
   if (typeof b.text === 'string' && b.text.trim() !== (c.text || '').trim()) { text = b.text.trim(); edited = 1; }
   else if (timesChanged && !c.text_edited) text = clipText(transcript.segments, start, end);
   if (SHAPES.includes(b.shape)) db.prepare('UPDATE clips SET shape=? WHERE id=?').run(b.shape, c.id);
+  // Caption lines typed one by one. New start or end times mean new lines (the old ones
+  // would be at the wrong moments), so those go back to what was heard.
+  let lines = null;
+  if (timesChanged) db.prepare('UPDATE clips SET cap_lines=NULL WHERE id=?').run(c.id);
+  else if (Array.isArray(b.lines)) {
+    lines = cleanLines(b.lines, end - start);
+    db.prepare('UPDATE clips SET cap_lines=? WHERE id=?').run(JSON.stringify(lines), c.id);
+  } else if (b.lines === null) db.prepare('UPDATE clips SET cap_lines=NULL WHERE id=?').run(c.id);
+  if (lines) {
+    text = lines.map((l) => l.text).join(' '); edited = 1;
+    // The post text stays the sentence it was, not the caption lines run together.
+    if (!c.post_caption && typeof b.postCaption !== 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(firstSentence(c.text, 300) || c.title, c.id);
+  }
+  if (b.capStyle) {
+    const st = JSON.stringify(cleanCapStyle(b.capStyle));
+    db.prepare('UPDATE clips SET cap_style=? WHERE id=?').run(st, c.id);
+    // "Use this caption look on every clip of this video"
+    if (b.capStyleAll) db.prepare(`UPDATE clips SET cap_style=?, status=CASE WHEN status='rendering' THEN status ELSE 'pending' END, error=NULL WHERE job_id=? AND id<>? AND COALESCE(cap_style,'')<>?`).run(st, c.job_id, c.id, st);
+  }
+  if (typeof b.postCaption === 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(b.postCaption.trim().slice(0, 2200) || null, c.id);
   if (b.audioShift !== undefined) db.prepare('UPDATE clips SET audio_shift=? WHERE id=?').run(Math.max(-2, Math.min(2, Math.round((Number(b.audioShift) || 0) * 100) / 100)), c.id);
-  db.prepare(`UPDATE clips SET start=?, end=?, text=?, text_edited=?, framing=?, captions=?, look=?, remove_text=?, title=?, status='pending', error=NULL WHERE id=?`).run(
+  db.prepare(`UPDATE clips SET start=?, end=?, text=?, text_edited=?, framing=?, captions=?, look=?, remove_text=?, title=? WHERE id=?`).run(
     start, end, text, edited,
     FRAMINGS.includes(b.framing) ? b.framing : c.framing,
     CAPTIONS.includes(b.captions) ? b.captions : c.captions,
@@ -978,8 +1115,14 @@ router.patch('/clip/:id', (req, res) => {
     typeof b.title === 'string' && b.title.trim() ? b.title.trim().slice(0, 100) : c.title,
     c.id,
   );
+  // Made again only when something you'd see or hear changed. A new name or post text alone
+  // is saved right away, with no waiting. (An empty request = the Remake button.)
+  const after = db.prepare('SELECT * FROM clips WHERE id=?').get(c.id);
+  const VISUAL = ['start', 'end', 'text', 'text_edited', 'framing', 'captions', 'look', 'remove_text', 'shape', 'audio_shift', 'cap_lines', 'cap_style'];
+  const remake = !Object.keys(b).length || b.remake === true || after.status === 'failed' || VISUAL.some((k) => after[k] !== c[k]);
+  if (remake) db.prepare(`UPDATE clips SET status='pending', error=NULL WHERE id=?`).run(c.id);
   work();
-  res.json(clipOut(db.prepare('SELECT * FROM clips WHERE id=?').get(c.id)));
+  res.json({ ...clipOut(db.prepare('SELECT * FROM clips WHERE id=?').get(c.id)), remade: remake });
 });
 
 router.delete('/clip/:id', (req, res) => {
@@ -1002,7 +1145,14 @@ router.post('/:id/retry', (req, res) => {
 // Finished clip files and their preview pictures (signed-in users only).
 function serveFile(req, res) {
   const { job, file } = req.params;
-  if (!/^\d+$/.test(job) || !/^clip-\d+-[0-9a-f]+(-small)?\.(mp4|jpg)$/.test(file)) return res.status(404).end();
+  if (!/^\d+$/.test(job)) return res.status(404).end();
+  // The whole video, for the scrub bar in "Pick a part" (streams in pieces, never all at once).
+  if (/^source\.(mp4|mov|m4v|webm|mkv|avi)$/.test(file)) {
+    const j = getJob(job);
+    if (!j || path.basename(j.source_file || '') !== file || !fs.existsSync(j.source_file)) return res.status(404).end();
+    return res.sendFile(j.source_file, { maxAge: 0, headers: { 'Content-Type': /\.mov$/.test(file) ? 'video/quicktime' : 'video/mp4' } });
+  }
+  if (!/^clip-\d+-[0-9a-f]+(-small)?\.(mp4|jpg)$/.test(file)) return res.status(404).end();
   const full = path.join(clipsDir, job, file);
   if (!fs.existsSync(full)) return res.status(404).end();
   if (req.query.download) res.attachment(file);
@@ -1056,4 +1206,4 @@ function clipFinished(id) {
 
 const isBusy = () => Boolean(db.prepare(`SELECT 1 FROM clips WHERE status='rendering' UNION SELECT 1 FROM clip_jobs WHERE status='working' LIMIT 1`).get());
 
-module.exports = { MAX_CLIPS, roomFor, timeLeft, SHAPES, sizeOf, videoFilter, remakeOnce, renderArgs, applyStarterFixes, checkFixRuns, isBusy, refreshPosts, clipFinished, router, serveFile, copyClipToMedia, markScheduled, start, work, pickClips, captionWords, groupWords, buildAss, firstSentence, probe, ffmpegPath, ensureModels, transcribe };
+module.exports = { MAX_CLIPS, roomFor, timeLeft, SHAPES, sizeOf, videoFilter, remakeOnce, renderArgs, applyStarterFixes, checkFixRuns, isBusy, refreshPosts, clipFinished, router, serveFile, copyClipToMedia, markScheduled, start, work, pickClips, captionWords, groupWords, groupsToLines, cleanLines, cleanCapStyle, buildAss, firstSentence, probe, ffmpegPath, ensureModels, transcribe };

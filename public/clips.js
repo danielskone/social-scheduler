@@ -4,6 +4,10 @@ const clipState = { jobs: [], shown: new Map(), timer: null, picked: new Set() }
 const fmtSec = (s) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
 const fmtLen = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
 const FRAMING_NAMES = { face: 'Follow faces', center: 'Fill (center)', left: 'Fill (left side)', right: 'Fill (right side)', fit: 'Whole video' };
+// Caption colors: [key, name, what the button shows].
+const CAP_COLORS = [['auto', 'Auto (yellow on Bold, white on Clean)', 'linear-gradient(135deg,#ffe600 50%,#fff 50%)'], ['yellow', 'Yellow', '#ffe600'], ['green', 'Green', '#66ff00'], ['pink', 'Pink', '#ff4fa3'],
+  ['blue', 'Blue', '#33ccff'], ['orange', 'Orange', '#ff9500'], ['red', 'Red', '#ff3b30'], ['white', 'White', '#ffffff']];
+const fmtSecTenth = (s) => { s = Math.max(0, Number(s) || 0); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`; };
 const CAPTION_NAMES = { bold: 'Bold captions', clean: 'Clean captions', none: 'No captions' };
 
 async function renderClips() {
@@ -67,6 +71,7 @@ const CI = {
   play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>',
   flame: '<svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2 4.8 5.3 4.8 10a4.8 4.8 0 0 1-9.6 0c0-2.2 1.2-3.6 2.2-4.6.2 1.6.9 2.6 1.9 2.9-.6-2.6-.1-5.6.7-8.3z"/></svg>',
   cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>',
+  cut: '<svg viewBox="0 0 24 24"><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8 20 18M8.6 16 20 6"/></svg>',
   retry: '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4"/></svg>',
 };
 
@@ -86,6 +91,7 @@ function jobHead(job) {
         <span class="muted">${job.duration ? fmtLen(job.duration) + ' video · ' : ''}${esc(date)}</span></div>
       ${status}
       ${job.status === 'failed' ? `<button class="btn ghost" data-job-retry="${job.id}">${CI.retry}Try again</button>` : ''}
+      ${!working && job.status === 'ready' && job.source_url ? `<button class="btn ghost" data-job-pick="${job.id}" title="Scrub through the whole video and make a clip from any part">${CI.cut}Pick a part</button>` : ''}
       ${!working && job.clips.length ? `<button class="btn ghost" data-job-fix="${job.id}" title="Fix misheard words in every clip and post">${CI.edit}Fix words</button>` : ''}
       ${!working && ready ? `<button class="btn primary" data-job-plan="${job.id}">${CI.cal}${picks ? `Schedule ${picks} picked` : 'Schedule clips'}</button>` : ''}
       <button class="iconbtn danger" data-job-del="${job.id}" title="Delete this video and its clips" aria-label="Delete this video and its clips">${CI.trash}</button>
@@ -105,7 +111,7 @@ function clipCard(c) {
         <span class="clip-play">${CI.play}</span></button>`
     : `<div class="clip-wait">${c.status === 'failed' ? `<b>Couldn't make this clip</b><small>${esc(c.error || '')}</small><button class="btn ghost" data-clip-remake="${c.id}">${CI.retry}Try again</button>` : `<span class="spinner"></span><small>${c.status === 'rendering' ? 'Making it now…' : 'Waiting its turn…'}</small>`}</div>`;
   return `<div class="clip-media">${media}
-      <span class="clip-score${hot}" title="How likely this part is to grab attention, from what is said and how">${CI.flame}${c.score}</span>
+      ${c.mine ? `<span class="clip-score mine" title="You picked this part">${CI.cut}Yours</span>` : `<span class="clip-score${hot}" title="How likely this part is to grab attention, from what is said and how">${CI.flame}${c.score}</span>`}
       <span class="clip-len">${Math.round(c.length)}s</span>
       ${ready ? `<label class="clip-pick" title="Tick to pick this clip, then tap Schedule picked"><input type="checkbox" data-clip-pick="${c.id}"${clipState.picked.has(c.id) ? ' checked' : ''}><span>${clipState.picked.has(c.id) ? 'Picked' : 'Pick'}</span></label>` : ''}</div>
     <div class="clip-body">
@@ -270,9 +276,10 @@ $('#clip-jobs').addEventListener('change', (e) => {
 
 // ---------- Buttons on clips and videos ----------
 $('#clip-jobs').addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-job-plan],[data-job-fix],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
+  const t = e.target.closest('[data-job-pick],[data-job-plan],[data-job-fix],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
   if (!t) return;
   if (t.dataset.clipView) { openClipViewer(Number(t.dataset.clipView)); return; }
+  if (t.dataset.jobPick) { openPartPicker(Number(t.dataset.jobPick)); return; }
   if (t.dataset.jobPlan) { openSchedulePlanner(Number(t.dataset.jobPlan)); return; }
   if (t.dataset.jobFix) { openWordFix(Number(t.dataset.jobFix)); return; }
   try {
@@ -297,16 +304,18 @@ function openClipEditor(id) {
   const dlg = $('#clip-dialog');
   dlg.className = c.shape === 'wide' ? 'clip-editor wide' : 'clip-editor';
   dlg.onclick = null;
+  const cs = c.cap_style || { size: 'medium', place: 'auto', color: 'auto' };
   dlg.innerHTML = `<form method="dialog" class="clip-edit">
     <h2>Edit clip</h2>
     ${c.url ? `<video src="${c.preview_url || c.url}" poster="${c.poster_url || ''}" controls playsinline preload="metadata"></video>` : ''}
     <div class="clip-times">
       <label class="field"><span>Starts at <small id="ce-start-f">${fmtSec(c.start)}</small></span>
-        <div class="nudge"><button type="button" data-nudge="start" data-by="-1">−1s</button><input type="number" name="start" step="0.1" min="0" value="${c.start}"><button type="button" data-nudge="start" data-by="1">+1s</button></div></label>
+        <div class="nudge"><button type="button" data-nudge="start" data-by="-1">−1s</button><input type="number" name="start" step="any" min="0" value="${c.start}"><button type="button" data-nudge="start" data-by="1">+1s</button></div></label>
       <label class="field"><span>Ends at <small id="ce-end-f">${fmtSec(c.end)}</small></span>
-        <div class="nudge"><button type="button" data-nudge="end" data-by="-1">−1s</button><input type="number" name="end" step="0.1" min="0" value="${c.end}"><button type="button" data-nudge="end" data-by="1">+1s</button></div></label>
+        <div class="nudge"><button type="button" data-nudge="end" data-by="-1">−1s</button><input type="number" name="end" step="any" min="0" value="${c.end}"><button type="button" data-nudge="end" data-by="1">+1s</button></div></label>
     </div>
     <p class="muted small" id="ce-len"></p>
+    ${clipState.jobs.find((j) => j.id === c.job_id)?.source_url ? '<button type="button" class="btn ghost btn-sm ce-scrub" id="ce-scrub">' + CI.cut + 'Pick start and end on the full video</button>' : ''}
     <div class="clip-times">
       <label class="field"><span>Shape</span><select name="shape">${[['tall', 'Tall 9:16'], ['wide', 'Wide 16:9']].map(([k, v]) => `<option value="${k}"${k === (c.shape || 'tall') ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="field"><span>Framing</span><select name="framing">${Object.entries(FRAMING_NAMES).map(([k, v]) => `<option value="${k}"${k === c.framing ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
@@ -317,8 +326,22 @@ function openClipEditor(id) {
     <label class="field"><span>Sound timing <small>If the voice doesn't match the lips</small></span>
       <div class="nudge"><button type="button" data-shift="-0.1" title="Sound plays sooner">Sooner</button><input type="number" name="audioShift" step="0.05" min="-2" max="2" value="${c.audio_shift || 0}" aria-label="Seconds"><button type="button" data-shift="0.1" title="Sound plays later">Later</button></div>
       <small class="muted" id="ce-shift"></small></label>
-    <label class="field"><span>Words on screen <small>Fix any misheard words, like names.</small></span>
-      <textarea name="text" rows="5">${esc(c.text)}</textarea></label>
+    <fieldset class="ce-caps">
+      <legend>Captions on the video</legend>
+      <p class="muted small">Each line pops up at its time. Change any words, tap ✕ to take a line out, or tap the time to watch that part.</p>
+      <div class="ce-lines" id="ce-lines"><p class="muted small">Loading the captions…</p></div>
+      <div class="row ce-line-btns"><button type="button" class="btn ghost btn-sm" id="ce-add">+ Add a line here</button><button type="button" class="btn ghost btn-sm" id="ce-heard" hidden>Go back to what was heard</button></div>
+      <p class="muted small" id="ce-lines-note" hidden>New start or end times bring back the captions that were heard. Save first, then change the words.</p>
+      <div class="clip-times ce-style">
+        <label class="field"><span>Size</span><select name="capSize">${[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([k, v]) => `<option value="${k}"${k === cs.size ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="field"><span>Place</span><select name="capPlace">${[['auto', 'Usual place'], ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([k, v]) => `<option value="${k}"${k === cs.place ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      </div>
+      <div class="field"><span>Color <small id="ce-color-about"></small></span>
+        <div class="ce-colors" role="radiogroup" aria-label="Caption color">${CAP_COLORS.map(([k, v, hex]) => `<button type="button" role="radio" data-color="${k}" aria-checked="${k === cs.color}" title="${v}" aria-label="${v}" style="--sw:${hex}">${k === 'auto' ? 'Auto' : ''}</button>`).join('')}</div></div>
+      <label class="check"><input type="checkbox" name="capAll"> <span>Use this size, place and color on every clip of this video</span></label>
+    </fieldset>
+    <label class="field"><span>Post text <small>What people read under the video. Used when you schedule this clip.</small></span>
+      <textarea name="postCaption" rows="4" maxlength="2200">${esc(c.post_caption || c.caption || '')}</textarea></label>
     <label class="field"><span>Name <small>(also the suggested YouTube title)</small></span><input name="title" maxlength="100" value="${esc(c.title)}"></label>
     <div class="row"><button class="btn primary" value="save">Save and remake clip</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><span class="muted" id="ce-msg"></span></div>
   </form>`;
@@ -347,16 +370,84 @@ function openClipEditor(id) {
     input.value = Math.max(0, Math.round((Number(input.value) + Number(b.dataset.by)) * 10) / 10);
     showLen();
   }));
+  $('#ce-scrub')?.addEventListener('click', () => openPartPicker(c.job_id, {
+    start: Number(f.start.value), end: Number(f.end.value),
+    done: (a, b) => { f.start.value = a; f.end.value = b; f.dispatchEvent(new Event('input')); },
+  }));
+  // ---- Caption lines, one by one ----
+  const video = dlg.querySelector('video');
+  const box = $('#ce-lines');
+  let lines = [];
+  let linesTouched = false; // only sent when changed, so untouched clips keep following the heard words
+  let backToHeard = false;
+  const drawLines = () => {
+    box.innerHTML = lines.length ? lines.map((l, i) => `<div class="ce-line" data-i="${i}">
+        <button type="button" class="ce-time" data-jump="${i}" aria-label="Play from ${fmtSec(l.start)}">${CI.play || '▶'}<span>${fmtSecTenth(l.start)}</span></button>
+        <input type="text" value="${esc(l.text)}" data-line="${i}" maxlength="200" aria-label="Caption line ${i + 1}">
+        <button type="button" class="ce-del" data-del="${i}" aria-label="Take out this line">✕</button></div>`).join('')
+      : '<p class="muted small">No captions yet. Play the clip, pause where words should show, and tap Add a line here.</p>';
+  };
+  const touched = () => { linesTouched = true; backToHeard = false; $('#ce-heard').hidden = false; };
+  api(`/clips/clip/${id}/lines`).then((r) => { lines = r.lines || []; $('#ce-heard').hidden = !r.edited; drawLines(); })
+    .catch(() => { box.innerHTML = '<p class="muted small">The captions could not load. Close this and open it again.</p>'; });
+  box.addEventListener('input', (e) => { const i = e.target.dataset.line; if (i == null) return; lines[i].text = e.target.value; touched(); });
+  box.addEventListener('click', (e) => {
+    const j = e.target.closest('[data-jump]'), d = e.target.closest('[data-del]');
+    if (j && video) { video.currentTime = lines[j.dataset.jump].start; video.play().catch(() => {}); }
+    if (d) { lines.splice(Number(d.dataset.del), 1); touched(); drawLines(); }
+  });
+  $('#ce-add').onclick = () => {
+    const len = c.end - c.start;
+    const at = Math.min(Math.max(0, video ? video.currentTime : 0), Math.max(0, len - 0.5));
+    const next = lines.find((l) => l.start > at + 0.05);
+    const line = { start: +at.toFixed(2), end: +Math.min(len, at + 2, next ? next.start : len).toFixed(2), text: '' };
+    // A line already showing at this moment is shortened so the new one can show.
+    const cur = lines.find((l) => l.start <= at && l.end > at);
+    if (cur && cur.start < at) cur.end = +at.toFixed(2);
+    lines.push(line);
+    lines.sort((a, b) => a.start - b.start);
+    touched(); drawLines();
+    const input = box.querySelector(`[data-line="${lines.indexOf(line)}"]`);
+    input?.focus();
+    if (input) input.placeholder = 'Type the words';
+  };
+  $('#ce-heard').onclick = async () => {
+    backToHeard = true; linesTouched = false; $('#ce-heard').hidden = true;
+    box.innerHTML = '<p class="muted small">These go back to the heard words when you save.</p>';
+  };
+  // Shows which line is on screen while the clip plays.
+  video?.addEventListener('timeupdate', () => {
+    const t = video.currentTime;
+    box.querySelectorAll('.ce-line').forEach((row) => { const l = lines[row.dataset.i]; row.classList.toggle('now', Boolean(l && t >= l.start && t < l.end)); });
+  });
+  const timesMoved = () => Number(f.start.value) !== c.start || Number(f.end.value) !== c.end;
+  f.addEventListener('input', () => { $('#ce-lines-note').hidden = !timesMoved(); });
+  // ---- Caption color ----
+  let color = cs.color;
+  const colorAbout = () => { $('#ce-color-about').textContent = f.captions.value === 'clean' ? '(color of all the words)' : '(color of the word being said)'; };
+  colorAbout();
+  f.captions.addEventListener('change', colorAbout);
+  dlg.querySelectorAll('[data-color]').forEach((b) => (b.onclick = () => {
+    color = b.dataset.color;
+    dlg.querySelectorAll('[data-color]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+  }));
+
   f.onsubmit = async (e) => {
     if (e.submitter?.value !== 'save') return;
     e.preventDefault();
+    const body = { start: Number(f.start.value), end: Number(f.end.value), shape: f.shape.value, framing: f.framing.value, captions: f.captions.value, look: f.look.value, removeText: f.removeText.checked, audioShift: Number(f.audioShift.value) || 0, title: f.title.value,
+      capStyle: { size: f.capSize.value, place: f.capPlace.value, color }, capStyleAll: f.capAll.checked };
+    if (!timesMoved() && linesTouched) body.lines = lines;
+    if (!timesMoved() && backToHeard) body.lines = null;
+    if (f.postCaption.value.trim() !== (c.post_caption || c.caption || '').trim()) body.postCaption = f.postCaption.value;
     try {
-      await api(`/clips/clip/${id}`, {
+      const r = await api(`/clips/clip/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ start: Number(f.start.value), end: Number(f.end.value), shape: f.shape.value, framing: f.framing.value, captions: f.captions.value, look: f.look.value, removeText: f.removeText.checked, audioShift: Number(f.audioShift.value) || 0, text: f.text.value, title: f.title.value }),
+        body: JSON.stringify(body),
       });
       dlg.close();
+      if (r && r.remade === false) banner('Saved.');
       await loadClipJobs();
       renderClips();
     } catch (err) { $('#ce-msg').textContent = err.message; }
@@ -650,5 +741,119 @@ function openSchedulePlanner(jobId) {
     } catch (err) { msg.textContent = err.message; $('#cp-go').disabled = false; }
   };
   draw();
+  dlg.showModal();
+}
+
+// ---------- "Pick a part": scrub through the whole video and make a clip from any part ----------
+// opts.done(start, end): used by the clip editor to set new times instead of making a new clip.
+async function openPartPicker(jobId, opts = {}) {
+  const job = clipState.jobs.find((j) => j.id === jobId);
+  if (!job?.source_url) return;
+  const dur = job.duration || 0;
+  let dlg = $('#clip-picker');
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'clip-picker'; dlg.className = 'clip-picker'; document.body.append(dlg); }
+  let start = opts.start ?? 0;
+  let end = opts.end ?? Math.min(dur, 30);
+  let segments = [];
+  const ZOOM = 60; // the close-up bar shows 2 minutes: 1 minute each side
+  dlg.innerHTML = `<form method="dialog" class="pk">
+    <button type="button" class="iconbtn pk-close" data-close aria-label="Close">✕</button>
+    <h2>${opts.done ? 'Pick start and end' : 'Pick a part'}</h2>
+    <p class="muted small">Drag the bars to find a moment. Tap Start here, then End here.${opts.done ? ' Then Use these times.' : ' Then Make this clip.'}</p>
+    <div class="pk-video"><video src="${job.source_url}" playsinline preload="metadata"></video></div>
+    <p class="pk-now"><b id="pk-now">0:00.0</b> <span class="muted">of ${esc(fmtLen(dur))}</span></p>
+    <label class="pk-bar"><span>Whole video</span>
+      <span class="pk-track"><i class="pk-sel"></i><input type="range" id="pk-all" min="0" max="${dur}" step="0.1" value="${start}" aria-label="Whole video"></span></label>
+    <label class="pk-bar"><span>Close up <small class="muted">2 minutes around here, for exact cuts</small></span>
+      <span class="pk-track"><i class="pk-sel"></i><input type="range" id="pk-zoom" step="0.05" aria-label="Close up"></span></label>
+    <div class="pk-nudge">
+      <button type="button" data-by="-5">−5s</button><button type="button" data-by="-1">−1s</button><button type="button" data-by="-0.1">−0.1</button>
+      <button type="button" id="pk-play" class="pk-play" aria-label="Play or pause">${CI.play}</button>
+      <button type="button" data-by="0.1">+0.1</button><button type="button" data-by="1">+1s</button><button type="button" data-by="5">+5s</button>
+    </div>
+    <div class="pk-set">
+      <button type="button" class="btn ghost" id="pk-start">Start here</button><b id="pk-start-t"></b>
+      <button type="button" class="btn ghost" id="pk-end">End here</button><b id="pk-end-t"></b>
+    </div>
+    <p class="muted small" id="pk-len"></p>
+    <div class="pk-near"><span class="muted small">Sentences near here (tap to jump)</span><div id="pk-near"></div></div>
+    <p class="pk-words" id="pk-words"></p>
+    <div class="row pk-go"><button type="button" class="btn primary" id="pk-go">${opts.done ? 'Use these times' : `${CI.cut}Make this clip`}</button>
+      <button type="button" class="btn ghost" id="pk-watch">${CI.play}Watch this part</button><span class="muted" id="pk-msg" aria-live="polite"></span></div>
+  </form>`;
+  const v = dlg.querySelector('video');
+  const all = $('#pk-all'), zoom = $('#pk-zoom');
+  let zFrom = 0, zTo = Math.min(dur, ZOOM * 2), stopAt = null;
+  const now = () => (want != null ? want : v.currentTime || 0);
+  const setZoom = (c) => {
+    zFrom = Math.max(0, Math.min(c - ZOOM, dur - ZOOM * 2));
+    zTo = Math.min(dur, zFrom + ZOOM * 2);
+    zoom.min = zFrom; zoom.max = zTo;
+  };
+  const sel = (track, a, b) => {
+    const i = track.querySelector('.pk-sel');
+    const lo = Number(track.querySelector('input').min), hi = Number(track.querySelector('input').max) || 1;
+    const l = Math.max(0, Math.min(1, (start - lo) / (hi - lo))), r = Math.max(0, Math.min(1, (end - lo) / (hi - lo)));
+    i.style.left = `${l * 100}%`; i.style.width = `${Math.max(0, r - l) * 100}%`;
+  };
+  const say = (t) => { $('#pk-msg').textContent = t; };
+  const draw = () => {
+    const t = now();
+    $('#pk-now').textContent = fmtSecTenth(t);
+    if (document.activeElement !== all) all.value = t;
+    if (t < zFrom || t > zTo) { setZoom(t); drawNear(); }
+    if (document.activeElement !== zoom) zoom.value = t;
+    dlg.querySelectorAll('.pk-track').forEach((tr) => sel(tr));
+    $('#pk-start-t').textContent = fmtSecTenth(start);
+    $('#pk-end-t').textContent = fmtSecTenth(end);
+    const len = end - start;
+    $('#pk-len').textContent = `Clip length: ${len.toFixed(1)} seconds${len < 3 ? ' (needs at least 3)' : len > 180 ? ' (3 minutes at most)' : len > 90 ? ' (over 90s: fine for YouTube Shorts and TikTok, too long for a Facebook Reel)' : ''}`;
+    $('#pk-go').disabled = len < 3 || len > 180;
+    const said = segments.filter((s) => s.end > start + 0.2 && s.start < end - 0.2).map((s) => s.text).join(' ');
+    $('#pk-words').textContent = said ? `What's said: ${said}` : (segments.length ? 'No words heard in this part.' : '');
+  };
+  const drawNear = () => {
+    const near = segments.filter((s) => s.end > zFrom && s.start < zTo).slice(0, 30);
+    $('#pk-near').innerHTML = near.length ? near.map((s) => `<button type="button" data-at="${s.start}"><b>${fmtSec(s.start)}</b> ${esc(s.text.length > 70 ? `${s.text.slice(0, 68)}…` : s.text)}</button>`).join('') : '<span class="muted small">No talking here.</span>';
+  };
+  // The video's own clock catches up a moment after a jump, so the bars follow the wanted time.
+  let want = null;
+  const seek = (t) => { want = Math.max(0, Math.min(dur, t)); v.currentTime = want; draw(); };
+  v.addEventListener('seeked', () => { want = null; });
+  setZoom(start);
+  seek(start);
+  drawNear();
+  api(`/clips/${jobId}`).then((j) => { segments = (j.transcript || []).map((s) => ({ start: s.start, end: s.end, text: s.text })); drawNear(); draw(); }).catch(() => {});
+  all.addEventListener('input', () => { seek(Number(all.value)); });
+  all.addEventListener('change', () => { setZoom(Number(all.value)); drawNear(); draw(); });
+  zoom.addEventListener('input', () => seek(Number(zoom.value)));
+  v.addEventListener('timeupdate', () => {
+    if (stopAt != null && now() >= stopAt) { v.pause(); stopAt = null; }
+    draw();
+  });
+  v.addEventListener('seeked', draw);
+  v.addEventListener('play', () => { $('#pk-play').innerHTML = '❚❚'; });
+  v.addEventListener('pause', () => { $('#pk-play').innerHTML = CI.play; });
+  v.addEventListener('error', () => say("This video can't play in this browser. Try Safari, or set the times by typing them in Edit."));
+  dlg.querySelectorAll('[data-by]').forEach((b) => (b.onclick = () => seek(now() + Number(b.dataset.by))));
+  $('#pk-play').onclick = () => { stopAt = null; v.paused ? v.play().catch(() => {}) : v.pause(); };
+  $('#pk-near').addEventListener('click', (e) => { const b = e.target.closest('[data-at]'); if (b) seek(Number(b.dataset.at)); });
+  $('#pk-start').onclick = () => { start = +now().toFixed(2); if (end < start + 3) end = Math.min(dur, start + 30); draw(); };
+  $('#pk-end').onclick = () => { end = +now().toFixed(2); if (end < start + 3) start = Math.max(0, end - 30); draw(); };
+  $('#pk-watch').onclick = () => { v.currentTime = start; stopAt = end; v.play().catch(() => {}); };
+  $('#pk-go').onclick = async () => {
+    if (opts.done) { opts.done(start, end); dlg.close(); return; }
+    $('#pk-go').disabled = true;
+    say('Making your clip…');
+    try {
+      await api(`/clips/${jobId}/clip`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start, end }) });
+      dlg.close();
+      banner('Making your clip now. It shows first in this video\'s clips, with "Yours" on it.');
+      await loadClipJobs();
+      renderClips();
+    } catch (err) { say(err.message); $('#pk-go').disabled = false; }
+  };
+  dlg.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => dlg.close()));
+  dlg.onclose = () => { v.pause(); v.removeAttribute('src'); v.load(); };
   dlg.showModal();
 }
