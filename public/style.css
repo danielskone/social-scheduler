@@ -1086,3 +1086,8 @@ input.big-file::file-selector-button { border: 0; border-radius: 10px; backgroun
   .clip-steps { grid-template-columns: 1fr; gap: 6px; }
   .clip-steps li { padding: 9px 12px; }
 }
+
+/* Tutorial: the part of the page the current step is about glows. */
+.tour-glow { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 12px; animation: tour-pulse 1.4s ease-in-out infinite; scroll-margin: 90px; }
+@keyframes tour-pulse { 0%, 100% { outline-color: var(--accent); } 50% { outline-color: var(--accent-2); } }
+@media (prefers-reduced-motion: reduce) { .tour-glow { animation: none; } }

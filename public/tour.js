@@ -1,10 +1,10 @@
 // First-time tutorial for Viral Post and Viral Clips: a short guided tour, a "Get started"
-// list and a "How it works" button to replay the tour. Same look as Viral Touch CRM's tour
+// list and a "Tutorial" button to replay the tour. Same look as Viral Touch CRM's tour
 // (crm.css: .crm-coach, .crm-start). Loaded after app.js; uses $, esc, api, THIS_APP and VP.
 //
 // It starts by itself the first time someone opens a customer or beta tester copy. What each
 // person finished is saved in their own copy (/api/tutorial), so every new tester starts fresh.
-// On the owner's own Mac it never pops up by itself; "How it works" is there to replay it.
+// On the owner's own Mac it never pops up by itself; "Tutorial" is there to replay it. The new step by step version (tour2) shows once to everyone.
 (() => {
   const APP = THIS_APP.key;
   if (APP !== 'scheduler' && APP !== 'clips') return;
@@ -51,32 +51,49 @@
     };
     if (APP === 'clips') {
       return [
-        { view: 'clips', ico: 'wave', title: 'Welcome to Viral Clips', text: 'Viral Clips turns one long video into short vertical clips with captions. They are ready for Reels, Shorts and TikTok. This quick tour takes about a minute.', tryIt: 'Use <b>Next</b> to move along. You can stop any time.' },
-        { view: 'clips', ico: 'upload', title: 'Add a long video', text: 'Drop a video in the box at the top, or click the box to pick one. Talking videos work best, like a talk, a podcast or a live video.' },
-        { view: 'clips', ico: 'spark', title: 'Find your best clips', text: 'Pick how long the clips should be and the caption style. Then press <b>Find my best clips</b>. A long video can take a while. You can leave the page while it works.' },
-        { view: 'clips', ico: 'calendar', title: 'Use your clips', text: 'Your clips show up below the box. Tap one to watch it. Download it, or press <b>Schedule</b> to post it with Viral Post.' },
+        { view: 'clips', ico: 'wave', title: 'Welcome to Viral Clips', text: 'Viral Clips turns one long video into short clips with captions, ready for Reels, TikTok and Shorts. This tutorial shows you every button, one at a time. The glowing box shows where to look.', tryIt: 'Tap <b>Next</b> to go on. You can stop any time.' },
+        { view: 'clips', at: '#clip-drop', ico: 'upload', title: 'Step 1. Add your video', text: 'Tap the glowing box and pick your long video. On a computer you can also drag the video onto it. Videos where people talk or sing work best.' },
+        { view: 'clips', at: '#clip-link', ico: 'share', title: 'Or paste a link', text: 'Is your video already on your Facebook Page or Instagram? Tap this line and paste its link. Viral Clips gets the video for you.' },
+        { view: 'clips', at: '#clip-summary', ico: 'spark', title: 'What you will get', text: 'This line tells you how many clips you will get, how long they are, and what the captions look like. Most of the time it is already just right.' },
+        { view: 'clips', at: '#clip-more', open: '#clip-more', ico: 'help', title: 'Change settings (you don\'t have to)', text: 'Tap here to pick how many clips, how long, tall or wide, big or simple captions, talking or singing, the color look, and what to show. If you skip it, the normal settings are used.' },
+        { view: 'clips', at: '.clip-go', close: '#clip-more', ico: 'spark', title: 'Step 2. Tap Make my clips', text: 'Then wait. A long video can take a while, even an hour or more for a 2 hour video. You can close the page. It keeps working on your Mac.' },
+        { view: 'clips', at: '#clip-jobs .clip-card, #clip-jobs', ico: 'clips', title: 'Step 3. Look at your clips', text: 'Your clips show up here, best ones first. Tap a clip to watch it. Tick <b>Pick</b> on the ones you like.' },
+        { view: 'clips', at: '#clip-jobs [data-clip-edit]', ico: 'help', title: 'Fix a clip', text: 'Tap <b>Edit</b> under a clip. You can change any caption word, the caption size and color, and the words for the post. Under <b>More choices</b> you can change where the clip starts and ends, its shape, look and sound. Then tap <b>Save</b>.', tryIt: 'Tap <b>Save</b> under a clip to keep it on this device. Tap <b>Delete</b> to throw it away.' },
+        { view: 'clips', at: '#clip-jobs [data-job-pick]', ico: 'clips', title: 'Make my own clip', text: 'Want a part it didn\'t pick? Tap <b>Make my own clip</b>. Slide along the whole video, pick where it starts and ends, and make it.' },
+        { view: 'clips', at: '#clip-jobs [data-job-fix]', ico: 'help', title: 'Fix a word everywhere', text: 'Did it hear a word wrong, like a name? Tap <b>Fix a word everywhere</b>. Type the wrong word and the right word. It fixes every clip at once.' },
+        { view: 'clips', at: '#clip-jobs [data-job-plan]', ico: 'calendar', title: 'Step 4. Schedule them', text: 'Tap <b>Schedule</b>. Pick which accounts and how often, and Viral Post posts your clips for you, one by one.' },
         homeScreen,
-        { view: 'clips', ico: 'party', title: 'You\'re all set!', text: 'The Get started list shows what to do next. You can replay this tour any time with <b>How it works</b> at the top.' },
+        { view: 'clips', ico: 'party', title: 'You\'re all set!', text: 'You can watch this tutorial again any time. Tap <b>Tutorial</b> at the top of the page.' },
       ];
     }
     return [
-      { view: 'calendar', ico: 'wave', title: info.saas ? 'Welcome to Viral Post!' : 'Welcome to Viral Post', text: `Viral Post puts your posts on ${list(platforms)} for you, at the time you pick. This quick tour shows you each part. It takes about a minute.`, tryIt: 'Use <b>Next</b> to move along. You can stop any time.' },
-      { view: 'accounts', ico: 'person', title: 'First, connect your accounts', text: 'Click <b>Connect Facebook &amp; Instagram</b> and sign in. Then pick the Pages and Instagram accounts Viral Post may post to. Your Instagram must be a Business or Creator account linked to a Facebook Page.',
-        tryIt: info.metaTestersOnly ? `During the beta, Facebook only lets you connect after we add you as a Tester. Reply to your welcome message with the name on your Facebook profile. Then accept the invite at ${link('https://developers.facebook.com/requests/', 'developers.facebook.com/requests')}.` : '' },
+      { view: 'calendar', ico: 'wave', title: info.saas ? 'Welcome to Viral Post!' : 'Welcome to Viral Post', text: `Viral Post puts your posts on ${list(platforms)} for you, at the time you pick. This tutorial shows you every part, one at a time. The glowing box shows where to look.`, tryIt: 'Tap <b>Next</b> to go on. You can stop any time.' },
+      { view: 'accounts', at: '#view-accounts a[href="/auth/facebook"]', ico: 'person', title: 'First, connect your accounts', text: 'Tap <b>Connect Facebook &amp; Instagram</b> and sign in. Then pick the Pages and Instagram accounts Viral Post may post to. Your Instagram must be a Business or Creator account linked to a Facebook Page.',
+        tryIt: info.metaTestersOnly ? `During the beta, Facebook only lets you connect after we add you as a Tester. Reply to your welcome message with the name on your Facebook profile. Then accept the invite at ${link('https://developers.facebook.com/requests/', 'developers.facebook.com/requests')}.` : 'You only do this once.' },
       ...(info.saas && later.length ? [{ view: 'accounts', ico: 'clock', title: `${list(later)} are coming`, text: `During the beta you can post to Facebook and Instagram. ${list(later)} ${later.length > 1 ? 'are' : 'is'} hidden for now. We will turn ${later.length > 1 ? 'them' : 'it'} on after the beta.` }] : []),
-      { view: 'compose', ico: 'plus', title: 'Make a post', text: 'It has 4 numbered steps. 1, tick where it should go. 2, type your words. 3, add a photo or video. 4, tap a time like <b>Tomorrow 9 AM</b>. Then press <b>Schedule it</b>. Or press <b>Post it now</b>.', tryIt: 'Instagram always needs a photo or video.' },
-      { view: 'calendar', ico: 'calendar', title: 'Your calendar', text: 'Every post you schedule shows up here. Tap a post to see it, change it or delete it. Each post says Scheduled, Posted, or Needs attention. If one needs attention, tap it and press Try again.' },
-      { view: 'analytics', ico: 'chart', title: 'See how you did', text: 'After your posts go out, likes, comments, shares and views show up here. Press <b>Update the numbers</b> for the newest ones. Tap a top post to see who commented.' },
+      { view: 'compose', at: '#compose-accounts', ico: 'plus', title: 'New post, step 1. Where should it go?', text: 'Tap each account you want, so it gets a tick. Tap <b>Pick all</b> to tick them all at once.' },
+      { view: 'compose', at: '#compose-form textarea[name="caption"]', ico: 'plus', title: 'Step 2. What do you want to say?', text: 'Type your words here. You can add hashtags like #christmas. The number under it counts your letters.' },
+      { view: 'compose', at: '#media-field', ico: 'upload', title: 'Step 3. Add a photo or video', text: 'Tap here to pick a photo, video or GIF. You don\'t have to for Facebook. Instagram, TikTok and YouTube always need one.' },
+      { view: 'compose', at: '#quick-times', ico: 'clock', title: 'Step 4. When should it go out?', text: 'Tap a time button, like <b>Tomorrow 9 AM</b>. Or pick any day and time yourself. You can add more times, or make it repeat every day or week.' },
+      { view: 'compose', at: '#compose-form .btn-big', ico: 'spark', title: 'Tap Schedule it', text: 'That\'s it. Viral Post posts it for you at that time, even when you are not looking. Want it out right away? Tap <b>Post it now</b> instead.' },
+      { view: 'calendar', at: '#cal-days, #cal-week', ico: 'calendar', title: 'Your calendar', text: 'Every post shows up here. Tap a post to see it, change it, copy it or delete it. You can drag a post to a new day. On iPhone, press and hold it first.', tryIt: 'A post that says <b>Didn\'t work</b> has a <b>Try again</b> button inside.' },
+      { view: 'calendar', at: '#cal-mode', ico: 'calendar', title: 'Day, week or month', text: 'Tap these to see one day, a week, a month, a year, or a simple list.' },
+      { view: 'calendar', at: '#cal-more', ico: 'help', title: 'More', text: 'Tap <b>More</b> for the rare things: add many posts from a file, or delete all posts that are not sent yet.' },
+      { view: 'analytics', at: '#an-refresh', ico: 'chart', title: 'See how you did', text: 'After your posts go out, likes, comments, shares and views show up here. Tap <b>Update the numbers</b> for the newest ones. Tap a top post to see who commented.' },
       ...(clipsApp ? [{ view: 'calendar', ico: 'clips', glow: 'apps', title: 'Viral Clips', text: 'Have a long video? Viral Clips cuts it into short clips with captions. Open it from <b>Your apps</b>. On a computer it is at the bottom of the menu. On an iPhone, tap the squares button at the top.' }] : []),
       homeScreen,
-      { view: 'calendar', ico: 'party', title: 'You\'re all set!', text: 'The Get started list on your Calendar shows what to do next. You can replay this tour any time with <b>How it works</b> at the top of the Calendar.' },
+      { view: 'calendar', ico: 'party', title: 'You\'re all set!', text: 'You can watch this tutorial again any time. Tap <b>Tutorial</b> at the top of the Calendar.' },
     ];
   }
 
   let steps = [];
   let at = -1;
   const clearGlow = () => document.querySelectorAll('.tour-glow').forEach((el) => el.classList.remove('tour-glow'));
+  // The first one of a list of places that is on screen now.
+  const shown = (el) => el.offsetParent || el.getClientRects().length;
+  const visible = (sel) => { for (const one of sel.split(', ')) { const el = [...document.querySelectorAll(one)].find(shown); if (el) return el; } return null; };
   function glowFor(st) {
+    if (st.at) { const el = visible(st.at); if (el) return el; }
     if (st.glow === 'apps') {
       const btn = $('#app-switch-btn');
       return btn && btn.offsetParent ? btn : $('#app-switch');
@@ -87,17 +104,25 @@
     at = i;
     const box = $('#crm-coach');
     clearGlow();
-    if (i < 0 || i >= steps.length) { box.hidden = true; at = -1; if (!isDone('tour')) { mark('tour'); drawStart(); } return; }
+    if (i < 0 || i >= steps.length) { box.hidden = true; at = -1; if (!isDone('tour2')) mark('tour2'); if (!isDone('tour')) { mark('tour'); drawStart(); } return; }
     const st = steps[i];
     const last = i === steps.length - 1;
     if (st.view && !location.hash.startsWith(`#${st.view}`)) location.hash = `#${st.view}`;
-    const el = i > 0 && !last && glowFor(st);
-    if (el && el.offsetParent) el.classList.add('tour-glow');
-    box.innerHTML = `<button class="skip" data-skip>${last ? 'Close' : 'Skip tour'}</button>
-      <div class="crm-coach-head"><div class="crm-coach-ico">${svg(st.ico)}</div><div><div class="step">${i === 0 ? 'Quick tour' : last ? 'Done' : `Step ${i} of ${steps.length - 2}`}</div><h3>${st.title}</h3></div></div>
+    if (st.open) { const d = $(st.open); if (d) d.open = true; }
+    if (st.close) { const d = $(st.close); if (d) d.open = false; }
+    // Wait a moment so the page can switch first, then light up the part this step is about.
+    setTimeout(() => {
+      if (at !== i) return;
+      const el = i > 0 && !last && glowFor(st);
+      if (!el) return;
+      el.classList.add('tour-glow');
+      if (st.at) el.scrollIntoView({ behavior: 'smooth', block: innerWidth < 760 ? 'start' : 'center' });
+    }, 120);
+    box.innerHTML = `<button class="skip" data-skip>${last ? 'Close' : 'Stop'}</button>
+      <div class="crm-coach-head"><div class="crm-coach-ico">${svg(st.ico)}</div><div><div class="step">${i === 0 ? 'Tutorial' : last ? 'Done' : `${i} of ${steps.length - 2}`}</div><h3>${st.title}</h3></div></div>
       <p>${st.text}</p>${st.tryIt ? `<div class="try">${st.tryIt}</div>` : ''}
       <div class="nav"><div class="dots">${steps.map((_, n) => `<i class="${n === i ? 'on' : ''}"></i>`).join('')}</div>
-        ${i > 0 ? '<button class="btn ghost" data-back>Back</button>' : ''}<button class="btn primary" data-next>${i === 0 ? 'Show me' : last ? 'Got it' : 'Next'}</button></div>`;
+        ${i > 0 ? '<button class="btn ghost" data-back>Back</button>' : ''}<button class="btn primary" data-next>${i === 0 ? 'Start' : last ? 'Done' : 'Next'}</button></div>`;
     box.hidden = false;
     $('[data-next]', box).onclick = () => show(last ? -1 : i + 1);
     $('[data-skip]', box).onclick = () => show(-1);
@@ -132,7 +157,7 @@
     if (APP === 'clips') {
       const jobs = await api('/clips').catch(() => []);
       return [
-        ['Take the 1-minute tour', isDone('tour'), startTour],
+        ['Watch the tutorial', isDone('tour'), startTour],
         ['Add your first long video', jobs.length > 0, () => { $('#clip-drop').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#clip-drop').classList.add('tour-glow'); setTimeout(clearGlow, 3000); }],
         iphone,
       ];
@@ -143,7 +168,7 @@
       clipsApp ? fetch('/api/clips').then((r) => (r.ok ? r.json() : [])).catch(() => []) : [],
     ]);
     return [
-      ['Take the 1-minute tour', isDone('tour'), startTour],
+      ['Watch the tutorial', isDone('tour'), startTour],
       ['Connect Facebook or Instagram', accts.some((a) => a.platform === 'facebook' || a.platform === 'instagram'), () => { location.hash = '#accounts'; }],
       ['Schedule your first post', posts.length > 0, () => { location.hash = '#compose'; }],
       iphone,
@@ -167,7 +192,7 @@
   }
 
   // ---------- Put it on the page ----------
-  const helpBtn = () => `<button type="button" class="btn ghost crm-help-btn vp-help-btn" title="A quick walk-through of ${esc(NAME)}">${svg('help')}<span>How it works</span></button>`;
+  const helpBtn = () => `<button type="button" class="btn ghost crm-help-btn vp-help-btn" title="Learn every button of ${esc(NAME)}, one at a time">${svg('help')}<span>Tutorial</span></button>`;
   if (APP === 'clips') {
     $('#view-clips > .view-head').insertAdjacentHTML('beforeend', helpBtn());
     $('#clip-jobs').insertAdjacentHTML('beforebegin', '<div id="vp-start-clips"></div>');
@@ -176,7 +201,7 @@
     $('#cal-overview').insertAdjacentHTML('beforebegin', '<div id="vp-start"></div>');
   }
   // On an iPhone the button sits in the top bar, next to Your apps, as a small "?".
-  $('.appbar').insertAdjacentHTML('beforeend', `<button type="button" class="app-switch-btn vp-help-btn vp-help-top" aria-label="How it works">${svg('help')}</button>`);
+  $('.appbar').insertAdjacentHTML('beforeend', `<button type="button" class="app-switch-btn vp-help-btn vp-help-top" aria-label="Tutorial">${svg('help')}</button>`);
   document.querySelectorAll('.vp-help-btn').forEach((b) => (b.onclick = startTour));
   window.addEventListener('hashchange', () => {
     const view = (location.hash.slice(1) || THIS_APP.home).split(/[/?]/)[0];
@@ -189,6 +214,7 @@
     // Opened from the Home Screen icon: that step is done.
     if (info.saas && standalone() && !isDone('home-screen')) mark('home-screen');
     drawStart();
-    if (info.saas && !isDone('tour')) setTimeout(startTour, 600);
+    // New people get it the first time. Everyone else gets the new step by step tutorial once.
+    if ((info.saas && !isDone('tour')) || !isDone('tour2')) setTimeout(startTour, 600);
   }).catch(() => {});
 })();

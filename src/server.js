@@ -386,7 +386,7 @@ api.get('/status', (req, res) => {
 // person has finished is saved in their own data folder, so every tester's private copy starts
 // fresh, even when several testers use the same browser.
 const tutorialFile = path.join(config.dataDir, 'tutorial.json');
-const TUTORIAL_KEYS = /^(scheduler|clips)-(tour|start-hidden|home-screen)$/;
+const TUTORIAL_KEYS = /^(scheduler|clips)-(tour|tour2|start-hidden|home-screen)$/;
 const readTutorial = () => { try { return JSON.parse(fs.readFileSync(tutorialFile, 'utf8')) || {}; } catch { return {}; } };
 api.get('/tutorial', (req, res) => {
   res.json({ saas: Boolean(config.tenantKey) && !config.ownerCopy, metaTestersOnly: Boolean(config.tenantKey) && !config.ownerCopy && process.env.META_TESTERS_ONLY === '1', youtube: youtube.configured(), tiktok: tiktok.configured(), done: readTutorial() });
