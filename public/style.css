@@ -1067,3 +1067,22 @@ input.big-file::file-selector-button { border: 0; border-radius: 10px; backgroun
   .more-pop { right: auto; left: 0; }
 }
 .dlg-label { display: block; font-weight: 700; font-size: .86rem; margin: 12px 0 6px; }
+
+/* Viral Clips: simple mode */
+.clip-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 0; margin: 0 0 16px; }
+.clip-steps li { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-weight: 600; font-size: .92rem; }
+.clip-steps b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--grad); color: #fff; flex: none; }
+.clip-summary { font-weight: 600; margin: 4px 0 12px; }
+.clip-more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.clip-more > summary, .ce-more > summary { cursor: pointer; font-weight: 700; color: var(--accent); padding: 6px 0; }
+.clip-more[open] > summary { margin-bottom: 10px; }
+.seg button small { display: block; font-size: .7rem; font-weight: 500; opacity: .75; }
+.ce-more { border: 1px solid var(--line); border-radius: 14px; padding: 6px 14px; margin: 0 0 14px; }
+.ce-more[open] { padding-bottom: 12px; }
+.clip-help { margin: 6px 0 0; }
+.iconbtn.labeled { display: inline-flex; flex-direction: column; gap: 1px; height: auto !important; padding: 5px 2px; font-size: .68rem; font-weight: 600; text-decoration: none; }
+.iconbtn.labeled svg { width: 16px; height: 16px; }
+@media (max-width: 800px) {
+  .clip-steps { grid-template-columns: 1fr; gap: 6px; }
+  .clip-steps li { padding: 9px 12px; }
+}

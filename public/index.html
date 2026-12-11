@@ -178,19 +178,24 @@
     <!-- Clips: long video -> short vertical clips -->
     <section id="view-clips" class="view" hidden>
       <header class="view-head">
-        <div><h1>Clips</h1><p class="muted head-sub">Turn a long video into short clips with captions: tall 9:16 for Reels, Shorts and TikTok, or wide 16:9 for YouTube and Facebook.</p></div>
+        <div><h1>Make clips</h1><p class="muted head-sub">Turn one long video into short clips for Reels, TikTok and Shorts.</p></div>
       </header>
+      <ol class="clip-steps" aria-label="How it works">
+        <li><b>1</b><span>Add your video</span></li>
+        <li><b>2</b><span>Wait while it finds the best parts</span></li>
+        <li><b>3</b><span>Tick the clips you like, then tap Schedule</span></li>
+      </ol>
       <form id="clip-form" class="panel clip-new">
         <div class="clip-new-grid">
           <div class="clip-new-left">
             <label class="clip-drop" id="clip-drop">
               <input type="file" name="video" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" hidden>
               <span class="clip-drop-ico"><svg viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9"/><path d="M4.5 14.5v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg></span>
-              <b id="clip-file-name">Drop a long video here, or click to choose</b>
-              <span class="muted clip-drop-sub">MP4, MOV, M4V, WebM or MKV · talking videos work best</span>
+              <b id="clip-file-name">Tap here to pick your video</b>
+              <span class="muted clip-drop-sub">or drag it here · a long video where people talk works best</span>
             </label>
             <details class="clip-link" id="clip-link">
-              <summary>Video on YouTube, TikTok, Instagram or Facebook? Paste its link</summary>
+              <summary>Is your video already on Facebook or Instagram? Paste its link</summary>
               <div class="clip-link-row">
                 <input type="url" id="clip-link-input" placeholder="Paste the link to your own video here" autocomplete="off">
                 <button type="button" class="btn primary" id="clip-link-go">Get video</button>
@@ -200,35 +205,39 @@
             </details>
           </div>
           <div class="clip-new-right">
+            <p class="clip-summary" id="clip-summary" aria-live="polite"></p>
+            <button class="btn primary clip-go" type="submit"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>Make my clips</button>
+            <div class="bar" id="clip-upload-bar" hidden><i></i></div>
+            <p id="clip-msg" class="clip-msg" aria-live="polite"></p>
+            <details class="clip-more" id="clip-more">
+              <summary>Change settings <small class="muted">(you don't have to)</small></summary>
             <div class="clip-options">
-              <div class="field"><span>Clip length</span>
-                <div class="seg" id="clip-length"><button type="button" data-v="short">15–35s</button><button type="button" data-v="medium" class="on">30–60s</button><button type="button" data-v="long">55–90s</button></div>
-              </div>
-              <div class="field"><span>Captions</span>
-                <div class="seg" id="clip-captions"><button type="button" data-v="bold" class="on">Bold</button><button type="button" data-v="clean">Clean</button><button type="button" data-v="none">Off</button></div>
-              </div>
-              <div class="field"><span>Words</span>
-                <div class="seg" id="clip-words"><button type="button" data-v="fast" class="on">Fast</button><button type="button" data-v="best">🎵 Best for songs</button></div>
-                <small class="muted clip-words-note">Best gets more words right in singing and loud rooms, but takes about 3 times longer.</small>
-              </div>
-              <div class="field"><span>Look</span>
-                <div class="seg" id="clip-look"><button type="button" data-v="off">Off</button><button type="button" data-v="light">Light</button><button type="button" data-v="hollywood" class="on">🎬 Hollywood</button></div>
-                <label class="check clip-notext"><input type="checkbox" id="clip-notext"> <span>Remove words on screen <small class="muted">(lyrics, titles)</small></span></label>
-              </div>
-              <label class="field"><span>Shape</span>
-                <select name="shape"><option value="tall" selected>Tall 9:16</option><option value="wide">Wide 16:9</option></select>
-              </label>
-              <label class="field"><span>Framing</span>
-                <select name="framing"><option value="face" selected>Fill screen · follow faces</option><option value="center">Fill screen · center</option><option value="left">Fill screen · left side</option><option value="right">Fill screen · right side</option><option value="fit">Whole video</option></select>
-              </label>
               <label class="field"><span>How many clips</span>
                 <select name="count"><option>3</option><option>5</option><option selected>8</option><option>12</option><option>15</option><option>20</option><option>30</option><option>40</option><option>50</option></select>
               </label>
+              <div class="field"><span>How long</span>
+                <div class="seg" id="clip-length"><button type="button" data-v="short">Short<small>15–35s</small></button><button type="button" data-v="medium" class="on">Medium<small>30–60s</small></button><button type="button" data-v="long">Long<small>55–90s</small></button></div>
+              </div>
+              <label class="field"><span>Shape</span>
+                <select name="shape"><option value="tall" selected>Tall, for phones (Reels, TikTok)</option><option value="wide">Wide, for YouTube and Facebook</option></select>
+              </label>
+              <div class="field"><span>Captions</span>
+                <div class="seg" id="clip-captions"><button type="button" data-v="bold" class="on">Big</button><button type="button" data-v="clean">Simple</button><button type="button" data-v="none">None</button></div>
+              </div>
+              <div class="field"><span>Is it talking or singing?</span>
+                <div class="seg" id="clip-words"><button type="button" data-v="fast" class="on">Talking</button><button type="button" data-v="best">🎵 Singing</button></div>
+                <small class="muted clip-words-note">Singing gets more words right in songs and loud rooms, but takes about 3 times longer.</small>
+              </div>
+              <div class="field"><span>Color look</span>
+                <div class="seg" id="clip-look"><button type="button" data-v="off">None</button><button type="button" data-v="light">Light</button><button type="button" data-v="hollywood" class="on">🎬 Movie</button></div>
+                <label class="check clip-notext"><input type="checkbox" id="clip-notext"> <span>Hide words already in the video <small class="muted">(lyrics, titles)</small></span></label>
+              </div>
+              <label class="field"><span>What to show</span>
+                <select name="framing"><option value="face" selected>Follow the faces</option><option value="center">The middle</option><option value="left">The left side</option><option value="right">The right side</option><option value="fit">The whole picture</option></select>
+              </label>
             </div>
-            <button class="btn primary clip-go" type="submit"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>Find my best clips</button>
-            <div class="bar" id="clip-upload-bar" hidden><i></i></div>
-            <p id="clip-msg" class="clip-msg" aria-live="polite"></p>
-            <p class="muted clip-fine">Runs on your Mac for free. The first video also downloads a free speech model (about 200 MB, one time). You can leave this page while it works. Long videos (2 hours or more) work too: they take longer, and if your Mac restarts it picks up where it left off.</p>
+            </details>
+            <p class="muted clip-fine">It's free and runs on your Mac. You can close this page while it works. Long videos take longer.</p>
           </div>
         </div>
       </form>
