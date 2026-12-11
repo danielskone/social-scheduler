@@ -3,12 +3,12 @@
 const clipState = { jobs: [], shown: new Map(), timer: null, picked: new Set() };
 const fmtSec = (s) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
 const fmtLen = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
-const FRAMING_NAMES = { face: 'Follow faces', center: 'Fill (center)', left: 'Fill (left side)', right: 'Fill (right side)', fit: 'Whole video' };
+const FRAMING_NAMES = { face: 'Follow the faces', center: 'The middle', left: 'The left side', right: 'The right side', fit: 'The whole picture' };
 // Caption colors: [key, name, what the button shows].
-const CAP_COLORS = [['auto', 'Auto (yellow on Bold, white on Clean)', 'linear-gradient(135deg,#ffe600 50%,#fff 50%)'], ['yellow', 'Yellow', '#ffe600'], ['green', 'Green', '#66ff00'], ['pink', 'Pink', '#ff4fa3'],
+const CAP_COLORS = [['auto', 'Auto (yellow on Big, white on Simple)', 'linear-gradient(135deg,#ffe600 50%,#fff 50%)'], ['yellow', 'Yellow', '#ffe600'], ['green', 'Green', '#66ff00'], ['pink', 'Pink', '#ff4fa3'],
   ['blue', 'Blue', '#33ccff'], ['orange', 'Orange', '#ff9500'], ['red', 'Red', '#ff3b30'], ['white', 'White', '#ffffff']];
 const fmtSecTenth = (s) => { s = Math.max(0, Number(s) || 0); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`; };
-const CAPTION_NAMES = { bold: 'Bold captions', clean: 'Clean captions', none: 'No captions' };
+const CAPTION_NAMES = { bold: 'Big captions', clean: 'Simple captions', none: 'No captions' };
 
 async function renderClips() {
   await loadClipJobs();
@@ -91,13 +91,14 @@ function jobHead(job) {
         <span class="muted">${job.duration ? fmtLen(job.duration) + ' video · ' : ''}${esc(date)}</span></div>
       ${status}
       ${job.status === 'failed' ? `<button class="btn ghost" data-job-retry="${job.id}">${CI.retry}Try again</button>` : ''}
-      ${!working && job.status === 'ready' && job.source_url ? `<button class="btn ghost" data-job-pick="${job.id}" title="Scrub through the whole video and make a clip from any part">${CI.cut}Pick a part</button>` : ''}
-      ${!working && job.clips.length ? `<button class="btn ghost" data-job-fix="${job.id}" title="Fix misheard words in every clip and post">${CI.edit}Fix words</button>` : ''}
-      ${!working && ready ? `<button class="btn primary" data-job-plan="${job.id}">${CI.cal}${picks ? `Schedule ${picks} picked` : 'Schedule clips'}</button>` : ''}
+      ${!working && job.status === 'ready' && job.source_url ? `<button class="btn ghost" data-job-pick="${job.id}" title="Scrub through the whole video and make a clip from any part">${CI.cut}Make my own clip</button>` : ''}
+      ${!working && job.clips.length ? `<button class="btn ghost" data-job-fix="${job.id}" title="Fix misheard words in every clip and post">${CI.edit}Fix a word everywhere</button>` : ''}
+      ${!working && ready ? `<button class="btn primary" data-job-plan="${job.id}">${CI.cal}${picks ? `Schedule ${picks} picked` : 'Schedule all clips'}</button>` : ''}
       <button class="iconbtn danger" data-job-del="${job.id}" title="Delete this video and its clips" aria-label="Delete this video and its clips">${CI.trash}</button>
     </div>
     ${working || making ? `<div class="clip-progress"><div class="bar"><i style="width:${Math.max(3, pct)}%"></i></div>
       <span class="muted">${esc(job.step || 'Waiting…')}</span></div>` : ''}
+    ${!working && ready ? '<p class="clip-help muted small">Tap a clip to watch it. Tick <b>Pick</b> on the ones you like, then tap <b>Schedule</b>.</p>' : ''}
     ${job.error ? `<p class="banner error">${esc(job.error)}</p>` : ''}
     ${job.note ? `<p class="clip-note">${esc(job.note)}</p>` : ''}`;
 }
@@ -111,7 +112,7 @@ function clipCard(c) {
         <span class="clip-play">${CI.play}</span></button>`
     : `<div class="clip-wait">${c.status === 'failed' ? `<b>Couldn't make this clip</b><small>${esc(c.error || '')}</small><button class="btn ghost" data-clip-remake="${c.id}">${CI.retry}Try again</button>` : `<span class="spinner"></span><small>${c.status === 'rendering' ? 'Making it now…' : 'Waiting its turn…'}</small>`}</div>`;
   return `<div class="clip-media">${media}
-      ${c.mine ? `<span class="clip-score mine" title="You picked this part">${CI.cut}Yours</span>` : `<span class="clip-score${hot}" title="How likely this part is to grab attention, from what is said and how">${CI.flame}${c.score}</span>`}
+      ${c.mine ? `<span class="clip-score mine" title="You picked this part">${CI.cut}Yours</span>` : `<span class="clip-score${hot}" title="How likely this part is to grab attention, from what is said and how">${CI.flame}${c.score} score</span>`}
       <span class="clip-len">${Math.round(c.length)}s</span>
       ${ready ? `<label class="clip-pick" title="Tick to pick this clip, then tap Schedule picked"><input type="checkbox" data-clip-pick="${c.id}"${clipState.picked.has(c.id) ? ' checked' : ''}><span>${clipState.picked.has(c.id) ? 'Picked' : 'Pick'}</span></label>` : ''}</div>
     <div class="clip-body">
@@ -121,9 +122,9 @@ function clipCard(c) {
       ${c.scheduled_at ? `<span class="clip-sched">${CI.cal}Scheduled ${esc(fmtWhen(c.scheduled_at))}</span>` : ''}
       <div class="clip-actions">
         <a class="btn primary${ready ? '' : ' disabled'}" ${ready ? `href="#compose?clip=${c.id}"` : 'aria-disabled="true" tabindex="-1"'}>Schedule</a>
-        <button type="button" class="iconbtn" data-clip-edit="${c.id}" title="Edit" aria-label="Edit clip">${CI.edit}</button>
-        ${ready ? `<a class="iconbtn" href="${c.url}?download=1" download title="Save to this device" aria-label="Save to this device">${CI.save}</a>` : ''}
-        <button type="button" class="iconbtn danger" data-clip-del="${c.id}" title="Delete clip" aria-label="Delete clip">${CI.trash}</button>
+        <button type="button" class="iconbtn labeled" data-clip-edit="${c.id}" title="Change the words, look or times">${CI.edit}<span>Edit</span></button>
+        ${ready ? `<a class="iconbtn labeled" href="${c.url}?download=1" download title="Save to this device">${CI.save}<span>Save</span></a>` : ''}
+        <button type="button" class="iconbtn danger labeled" data-clip-del="${c.id}" title="Delete clip">${CI.trash}<span>Delete</span></button>
       </div>
     </div>`;
 }
@@ -202,11 +203,23 @@ const clipChoice = { length: 'medium', captions: 'bold', words: 'fast', look: 'h
     if (!b) return;
     clipChoice[k] = b.dataset.v;
     $(`#clip-${k}`).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    clipSummary();
   };
 });
+// One plain sentence that says what you'll get, so the settings can stay folded away.
+function clipSummary() {
+  const n = Number(clipForm.count.value);
+  const len = { short: '15 to 35', medium: '30 to 60', long: '55 to 90' }[clipChoice.length];
+  const caps = { bold: 'big captions', clean: 'simple captions', none: 'no captions' }[clipChoice.captions];
+  const shape = clipForm.shape.value === 'wide' ? 'wide for YouTube and Facebook' : 'tall for phones';
+  $('#clip-summary').textContent = `You'll get ${n} clips, ${len} seconds each, with ${caps}, ${shape}.`;
+}
+clipForm.count.addEventListener('change', clipSummary);
+clipForm.shape.addEventListener('change', clipSummary);
+clipSummary();
 clipForm.video.onchange = () => {
   const f = clipForm.video.files[0];
-  $('#clip-file-name').textContent = f ? `${f.name} (${Math.round(f.size / 1e6).toLocaleString()} MB)` : 'Choose a long video';
+  $('#clip-file-name').textContent = f ? `${f.name} (${Math.round(f.size / 1e6).toLocaleString()} MB)` : 'Tap here to pick your video';
   $('#clip-drop').classList.toggle('picked', Boolean(f));
 };
 const drop = $('#clip-drop');
@@ -308,26 +321,9 @@ function openClipEditor(id) {
   dlg.innerHTML = `<form method="dialog" class="clip-edit">
     <h2>Edit clip</h2>
     ${c.url ? `<video src="${c.preview_url || c.url}" poster="${c.poster_url || ''}" controls playsinline preload="metadata"></video>` : ''}
-    <div class="clip-times">
-      <label class="field"><span>Starts at <small id="ce-start-f">${fmtSec(c.start)}</small></span>
-        <div class="nudge"><button type="button" data-nudge="start" data-by="-1">−1s</button><input type="number" name="start" step="any" min="0" value="${c.start}"><button type="button" data-nudge="start" data-by="1">+1s</button></div></label>
-      <label class="field"><span>Ends at <small id="ce-end-f">${fmtSec(c.end)}</small></span>
-        <div class="nudge"><button type="button" data-nudge="end" data-by="-1">−1s</button><input type="number" name="end" step="any" min="0" value="${c.end}"><button type="button" data-nudge="end" data-by="1">+1s</button></div></label>
-    </div>
-    <p class="muted small" id="ce-len"></p>
-    ${clipState.jobs.find((j) => j.id === c.job_id)?.source_url ? '<button type="button" class="btn ghost btn-sm ce-scrub" id="ce-scrub">' + CI.cut + 'Pick start and end on the full video</button>' : ''}
-    <div class="clip-times">
-      <label class="field"><span>Shape</span><select name="shape">${[['tall', 'Tall 9:16'], ['wide', 'Wide 16:9']].map(([k, v]) => `<option value="${k}"${k === (c.shape || 'tall') ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label class="field"><span>Framing</span><select name="framing">${Object.entries(FRAMING_NAMES).map(([k, v]) => `<option value="${k}"${k === c.framing ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label class="field"><span>Captions</span><select name="captions">${Object.entries(CAPTION_NAMES).map(([k, v]) => `<option value="${k}"${k === c.captions ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label class="field"><span>Look</span><select name="look">${[['off', 'Off'], ['light', 'Light'], ['hollywood', '🎬 Hollywood']].map(([k, v]) => `<option value="${k}"${k === (c.look || 'off') ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-    </div>
-    <label class="check"><input type="checkbox" name="removeText"${c.remove_text ? ' checked' : ''}> <span>Remove words on screen <small class="muted">(lyrics, titles in the video)</small></span></label>
-    <label class="field"><span>Sound timing <small>If the voice doesn't match the lips</small></span>
-      <div class="nudge"><button type="button" data-shift="-0.1" title="Sound plays sooner">Sooner</button><input type="number" name="audioShift" step="0.05" min="-2" max="2" value="${c.audio_shift || 0}" aria-label="Seconds"><button type="button" data-shift="0.1" title="Sound plays later">Later</button></div>
-      <small class="muted" id="ce-shift"></small></label>
     <fieldset class="ce-caps">
       <legend>Captions on the video</legend>
+      <div class="clip-times"><label class="field"><span>Captions</span><select name="captions">${Object.entries(CAPTION_NAMES).map(([k, v]) => `<option value="${k}"${k === c.captions ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
       <p class="muted small">Each line pops up at its time. Change any words, tap ✕ to take a line out, or tap the time to watch that part.</p>
       <div class="ce-lines" id="ce-lines"><p class="muted small">Loading the captions…</p></div>
       <div class="row ce-line-btns"><button type="button" class="btn ghost btn-sm" id="ce-add">+ Add a line here</button><button type="button" class="btn ghost btn-sm" id="ce-heard" hidden>Go back to what was heard</button></div>
@@ -343,7 +339,26 @@ function openClipEditor(id) {
     <label class="field"><span>Post text <small>What people read under the video. Used when you schedule this clip.</small></span>
       <textarea name="postCaption" rows="4" maxlength="2200">${esc(c.post_caption || c.caption || '')}</textarea></label>
     <label class="field"><span>Name <small>(also the suggested YouTube title)</small></span><input name="title" maxlength="100" value="${esc(c.title)}"></label>
-    <div class="row"><button class="btn primary" value="save">Save and remake clip</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><span class="muted" id="ce-msg"></span></div>
+    <details class="ce-more"><summary>More choices <small class="muted">start and end, shape, look, sound</small></summary>
+    <div class="clip-times">
+      <label class="field"><span>Starts at <small id="ce-start-f">${fmtSec(c.start)}</small></span>
+        <div class="nudge"><button type="button" data-nudge="start" data-by="-1">−1s</button><input type="number" name="start" step="any" min="0" value="${c.start}"><button type="button" data-nudge="start" data-by="1">+1s</button></div></label>
+      <label class="field"><span>Ends at <small id="ce-end-f">${fmtSec(c.end)}</small></span>
+        <div class="nudge"><button type="button" data-nudge="end" data-by="-1">−1s</button><input type="number" name="end" step="any" min="0" value="${c.end}"><button type="button" data-nudge="end" data-by="1">+1s</button></div></label>
+    </div>
+    <p class="muted small" id="ce-len"></p>
+    ${clipState.jobs.find((j) => j.id === c.job_id)?.source_url ? '<button type="button" class="btn ghost btn-sm ce-scrub" id="ce-scrub">' + CI.cut + 'Pick start and end on the full video</button>' : ''}
+    <div class="clip-times">
+      <label class="field"><span>Shape</span><select name="shape">${[['tall', 'Tall, for phones'], ['wide', 'Wide, for YouTube and Facebook']].map(([k, v]) => `<option value="${k}"${k === (c.shape || 'tall') ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="field"><span>What to show</span><select name="framing">${Object.entries(FRAMING_NAMES).map(([k, v]) => `<option value="${k}"${k === c.framing ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="field"><span>Color look</span><select name="look">${[['off', 'None'], ['light', 'Light'], ['hollywood', '🎬 Movie']].map(([k, v]) => `<option value="${k}"${k === (c.look || 'off') ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="removeText"${c.remove_text ? ' checked' : ''}> <span>Hide words already in the video <small class="muted">(lyrics, titles)</small></span></label>
+    <label class="field"><span>Voice not matching the lips? <small>Move the sound a little</small></span>
+      <div class="nudge"><button type="button" data-shift="-0.1" title="Sound plays sooner">Sooner</button><input type="number" name="audioShift" step="0.05" min="-2" max="2" value="${c.audio_shift || 0}" aria-label="Seconds"><button type="button" data-shift="0.1" title="Sound plays later">Later</button></div>
+      <small class="muted" id="ce-shift"></small></label>
+    </details>
+    <div class="row"><button class="btn primary" value="save">Save</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><span class="muted" id="ce-msg"></span></div>
   </form>`;
   const f = dlg.querySelector('form');
   const showLen = () => {
@@ -758,7 +773,7 @@ async function openPartPicker(jobId, opts = {}) {
   const ZOOM = 60; // the close-up bar shows 2 minutes: 1 minute each side
   dlg.innerHTML = `<form method="dialog" class="pk">
     <button type="button" class="iconbtn pk-close" data-close aria-label="Close">✕</button>
-    <h2>${opts.done ? 'Pick start and end' : 'Pick a part'}</h2>
+    <h2>${opts.done ? 'Pick start and end' : 'Make my own clip'}</h2>
     <p class="muted small">Drag the bars to find a moment. Tap Start here, then End here.${opts.done ? ' Then Use these times.' : ' Then Make this clip.'}</p>
     <div class="pk-video"><video src="${job.source_url}" playsinline preload="metadata"></video></div>
     <p class="pk-now"><b id="pk-now">0:00.0</b> <span class="muted">of ${esc(fmtLen(dur))}</span></p>
