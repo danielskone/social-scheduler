@@ -1091,3 +1091,8 @@ input.big-file::file-selector-button { border: 0; border-radius: 10px; backgroun
 .tour-glow { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 12px; animation: tour-pulse 1.4s ease-in-out infinite; scroll-margin: 90px; }
 @keyframes tour-pulse { 0%, 100% { outline-color: var(--accent); } 50% { outline-color: var(--accent-2); } }
 @media (prefers-reduced-motion: reduce) { .tour-glow { animation: none; } }
+
+/* Video header: buttons go to the next line instead of squeezing the name. A clip with no name shows no empty gap. */
+.clip-job-title { flex-wrap: wrap; }
+.clip-job-title .grow { min-width: 240px; }
+.clip-title:empty { display: none; }
