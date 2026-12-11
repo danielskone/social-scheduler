@@ -93,6 +93,7 @@ function jobHead(job) {
       ${job.status === 'failed' ? `<button class="btn ghost" data-job-retry="${job.id}">${CI.retry}Try again</button>` : ''}
       ${!working && job.status === 'ready' && job.source_url ? `<button class="btn ghost" data-job-pick="${job.id}" title="Scrub through the whole video and make a clip from any part">${CI.cut}Make my own clip</button>` : ''}
       ${!working && job.clips.length ? `<button class="btn ghost" data-job-fix="${job.id}" title="Fix misheard words in every clip and post">${CI.edit}Fix a word everywhere</button>` : ''}
+      ${!working && job.clips.length ? `<button class="btn ghost" data-job-text="${job.id}" title="One post text and one name for every clip, or take them off every clip">${CI.edit}Post text and name for all</button>` : ''}
       ${!working && ready ? `<button class="btn primary" data-job-plan="${job.id}">${CI.cal}${picks ? `Schedule ${picks} picked` : 'Schedule all clips'}</button>` : ''}
       <button class="iconbtn danger" data-job-del="${job.id}" title="Delete this video and its clips" aria-label="Delete this video and its clips">${CI.trash}</button>
     </div>
@@ -289,12 +290,13 @@ $('#clip-jobs').addEventListener('change', (e) => {
 
 // ---------- Buttons on clips and videos ----------
 $('#clip-jobs').addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-job-pick],[data-job-plan],[data-job-fix],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
+  const t = e.target.closest('[data-job-pick],[data-job-plan],[data-job-fix],[data-job-text],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
   if (!t) return;
   if (t.dataset.clipView) { openClipViewer(Number(t.dataset.clipView)); return; }
   if (t.dataset.jobPick) { openPartPicker(Number(t.dataset.jobPick)); return; }
   if (t.dataset.jobPlan) { openSchedulePlanner(Number(t.dataset.jobPlan)); return; }
   if (t.dataset.jobFix) { openWordFix(Number(t.dataset.jobFix)); return; }
+  if (t.dataset.jobText) { openTextAll(Number(t.dataset.jobText)); return; }
   try {
     if (t.dataset.clipRemake) await api(`/clips/clip/${t.dataset.clipRemake}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (t.dataset.jobDel) {
@@ -478,6 +480,48 @@ function wrongWords(wrong) {
   if (!list.length) return null;
   const word = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’‘]");
   return new RegExp(`(?<![\\p{L}\\p{N}'’])${list.map(word).join("[^\\p{L}\\p{N}'’]+")}(?![\\p{L}\\p{N}'’])`, 'giu');
+}
+
+// One post text and one name for every clip of a video, or none at all.
+async function openTextAll(jobId) {
+  const job = clipState.jobs.find((j) => j.id === jobId);
+  if (!job) return;
+  let waiting = 0;
+  try { waiting = (await api(`/clips/${jobId}/text-all`)).waitingPosts || 0; } catch { /* older Mac */ }
+  const dlg = $('#clip-dialog');
+  dlg.className = 'clip-wordfix';
+  dlg.onclick = null;
+  dlg.innerHTML = `<form method="dialog" class="wf-form">
+    <h2>Post text and name for all clips</h2>
+    <p class="muted small">Type one post text and one name. They go on all ${job.clips.length} clips of this video. Leave a box empty to take it off every clip.</p>
+    <label class="field"><span>Post text for all clips <small>(the words that go with the post)</small></span><textarea name="postCaption" rows="5" maxlength="2200" placeholder="Leave empty for no post text"></textarea></label>
+    <label class="field"><span>Name for all clips <small>(also the YouTube title)</small></span><input name="title" maxlength="100" placeholder="Leave empty for no name" autocomplete="off"></label>
+    ${waiting ? `<label class="check"><input type="checkbox" name="posts" checked> <span>Also change the ${waiting} scheduled post${waiting === 1 ? '' : 's'} from these clips that ${waiting === 1 ? "hasn't" : "haven't"} gone out yet</span></label>` : ''}
+    <div class="row"><button class="btn primary" value="go" id="ta-go">Use on all clips</button><button class="btn ghost danger" type="button" id="ta-clear">Remove from all clips</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button></div>
+    <p class="muted" id="ta-msg" aria-live="polite"></p>
+  </form>`;
+  const f = dlg.querySelector('form');
+  const send = async (postCaption, title) => {
+    $('#ta-msg').textContent = 'Saving…';
+    try {
+      const r = await api(`/clips/${jobId}/text-all`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ postCaption, title, posts: f.posts ? f.posts.checked : false }) });
+      dlg.close();
+      banner(`Done. ${r.clips} clip${r.clips === 1 ? '' : 's'} changed${r.posts ? `, and ${r.posts} scheduled post${r.posts === 1 ? '' : 's'}` : ''}.`);
+      await loadClipJobs();
+      renderClips();
+    } catch (err) { $('#ta-msg').textContent = err.message; }
+  };
+  f.addEventListener('submit', (e) => {
+    if (e.submitter?.value !== 'go') return;
+    e.preventDefault();
+    send(f.postCaption.value, f.title.value);
+  });
+  $('#ta-clear').onclick = () => {
+    if (!confirm(`Take the post text and name off all ${job.clips.length} clips?`)) return;
+    send('', '');
+  };
+  dlg.showModal();
+  f.postCaption.focus();
 }
 
 async function openWordFix(jobId) {
@@ -679,7 +723,7 @@ function openSchedulePlanner(jobId) {
     <div class="row"><button class="btn primary" value="go" id="cp-go">Schedule</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><span class="muted" id="cp-msg"></span></div>
   </form>`;
   const f = dlg.querySelector('form');
-  const captions = new Map(ready.map((c) => [c.id, c.caption || c.title || '']));
+  const captions = new Map(ready.map((c) => [c.id, c.caption ?? c.title ?? '']));
   // Clips ticked on their cards come in already picked; the rest start unticked.
   const preset = ready.filter((c) => clipState.picked.has(c.id));
   const skipped = new Set(preset.length ? ready.filter((c) => !clipState.picked.has(c.id)).map((c) => c.id) : []);

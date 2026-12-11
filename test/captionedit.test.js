@@ -101,7 +101,32 @@ test('a new post text or name alone is saved with no remake; the post text is us
   assert.strictEqual(out.caption, 'Come see the lights! Free and open to all.');
   assert.strictEqual(out.title, 'Lights');
   const cleared = await patch(a, { postCaption: '' });
-  assert.strictEqual(cleared.caption, 'Hello from candy cane lane.', 'empty post text goes back to the first sentence');
+  assert.strictEqual(cleared.caption, '', 'an emptied post text box means no post text');
+});
+
+test('Post text and name for all: one text and name on every clip, or taken off every clip, and unsent posts follow', async () => {
+  const { job, a, b } = await makeJob();
+  const acct = db.prepare(`INSERT INTO accounts (platform, external_id, name, access_token) VALUES ('facebook', ?, 'Page', 'x')`).run(`p${Date.now()}`).lastInsertRowid;
+  const mkPost = (clip, status) => {
+    const id = db.prepare(`INSERT INTO posts (caption, title, scheduled_at, clip_id) VALUES ('old words', 'Old name', '2030-01-01T00:00:00.000Z', ?)`).run(clip).lastInsertRowid;
+    db.prepare('INSERT INTO post_targets (post_id, account_id, status) VALUES (?, ?, ?)').run(id, acct, status);
+    return id;
+  };
+  const waiting = mkPost(a, 'scheduled'), gone = mkPost(b, 'published');
+  const send = (body) => fetch(`${root}/api/clips/${job}/text-all`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  assert.strictEqual((await (await fetch(`${root}/api/clips/${job}/text-all`)).json()).waitingPosts, 1);
+  let r = await send({ postCaption: ' Parade tonight! #fuquay ', title: 'Parade 2026' });
+  assert.deepStrictEqual([r.clips, r.posts], [2, 1]);
+  for (const c of r.job.clips) assert.deepStrictEqual([c.caption, c.title], ['Parade tonight! #fuquay', 'Parade 2026']);
+  const post = (id) => db.prepare('SELECT caption, title FROM posts WHERE id=?').get(id);
+  assert.deepStrictEqual({ ...post(waiting) }, { caption: 'Parade tonight! #fuquay', title: 'Parade 2026' });
+  assert.deepStrictEqual({ ...post(gone) }, { caption: 'old words', title: 'Old name' }, 'posts already out stay as they are');
+  r = await send({ postCaption: '', title: '', posts: false });
+  for (const c of r.job.clips) assert.deepStrictEqual([c.caption, c.title], ['', ''], 'removed from every clip, no heard sentence comes back');
+  assert.strictEqual(post(waiting).caption, 'Parade tonight! #fuquay', 'posts left alone when not ticked');
+  assert.strictEqual(row(a).status, 'ready', 'no remake needed');
+  assert.strictEqual((await send({})).error, 'Nothing to change.');
+  assert.ok(fs.readFileSync(path.join(__dirname, '../public/clips.js'), 'utf8').includes('Post text and name for all'));
 });
 
 test('new start or end times bring back the heard captions; "use on every clip" sets the look on all', async () => {

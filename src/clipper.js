@@ -820,7 +820,7 @@ function clipOut(c) {
   const base = `/clipfile/${c.job_id}/`;
   return {
     id: c.id, job_id: c.job_id, n: c.n, start: c.start, end: c.end, length: +(c.end - c.start).toFixed(1),
-    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption || firstSentence(c.text, 300) || c.title, post_caption: c.post_caption || '', cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
+    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption != null ? c.post_caption : (firstSentence(c.text, 300) || c.title || ''), post_caption: c.post_caption || '', post_caption_set: c.post_caption != null, cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
     framing: c.framing, shape: c.shape || 'tall', captions: c.captions, look: c.look || 'off', remove_text: Boolean(c.remove_text), audio_shift: c.audio_shift || 0, status: c.status, error: c.error, scheduled_at: c.scheduled_at || null,
     url: c.file ? base + c.file : null, poster_url: c.poster ? base + c.poster : null,
     preview_url: c.preview ? base + c.preview : (c.file ? base + c.file : null),
@@ -907,6 +907,44 @@ router.post('/link', async (req, res) => {
 // words and name (each changed clip is made again), and posts in Viral Post not yet sent.
 router.get('/word-fixes', (req, res) => res.json(wordfix.list()));
 router.delete('/word-fixes/:id', (req, res) => { wordfix.forget(Number(req.params.id)); res.json(wordfix.list()); });
+// "Same post text and name for all clips": one post text and one name go on every clip of
+// this video. Empty boxes take the post text or name off every clip. Posts made from these
+// clips that haven't gone out yet can be changed too.
+function textAllPosts(clipIds) {
+  if (!clipIds.length) return [];
+  return db.prepare(`SELECT p.id, SUM(t.status IN ('published','publishing')) AS out FROM posts p JOIN post_targets t ON t.post_id=p.id
+    WHERE p.clip_id IN (${clipIds.map(() => '?').join(',')}) GROUP BY p.id`).all(...clipIds);
+}
+router.get('/:id/text-all', (req, res) => {
+  const j = getJob(req.params.id);
+  if (!j) return res.status(404).json({ error: 'Not found' });
+  const ids = db.prepare('SELECT id FROM clips WHERE job_id=?').all(j.id).map((r) => r.id);
+  res.json({ waitingPosts: textAllPosts(ids).filter((p) => !p.out).length });
+});
+router.post('/:id/text-all', (req, res) => {
+  const j = getJob(req.params.id);
+  if (!j) return res.status(404).json({ error: 'Not found' });
+  const b = req.body || {};
+  const postCaption = typeof b.postCaption === 'string' ? b.postCaption.trim().slice(0, 2200) : null;
+  const title = typeof b.title === 'string' ? b.title.trim().slice(0, 100) : null;
+  if (postCaption === null && title === null) return res.status(400).json({ error: 'Nothing to change.' });
+  const out = db.transaction(() => {
+    const ids = db.prepare('SELECT id FROM clips WHERE job_id=?').all(j.id).map((r) => r.id);
+    if (postCaption !== null) db.prepare('UPDATE clips SET post_caption=? WHERE job_id=?').run(postCaption, j.id);
+    if (title !== null) db.prepare('UPDATE clips SET title=? WHERE job_id=?').run(title, j.id);
+    let posts = 0;
+    if (b.posts !== false) {
+      for (const p of textAllPosts(ids).filter((x) => !x.out)) {
+        if (postCaption !== null) db.prepare('UPDATE posts SET caption=? WHERE id=?').run(postCaption, p.id);
+        if (title !== null) db.prepare('UPDATE posts SET title=? WHERE id=?').run(title || null, p.id);
+        posts++;
+      }
+    }
+    return { clips: ids.length, posts };
+  })();
+  res.json({ ...out, job: jobOut(getJob(j.id)) });
+});
+
 router.post('/:id/fix-words', (req, res) => {
   const j = getJob(req.params.id);
   if (!j) return res.status(404).json({ error: 'Not found' });
@@ -1096,7 +1134,7 @@ router.patch('/clip/:id', (req, res) => {
   if (lines) {
     text = lines.map((l) => l.text).join(' '); edited = 1;
     // The post text stays the sentence it was, not the caption lines run together.
-    if (!c.post_caption && typeof b.postCaption !== 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(firstSentence(c.text, 300) || c.title, c.id);
+    if (c.post_caption == null && typeof b.postCaption !== 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(firstSentence(c.text, 300) || c.title, c.id);
   }
   if (b.capStyle) {
     const st = JSON.stringify(cleanCapStyle(b.capStyle));
@@ -1104,7 +1142,8 @@ router.patch('/clip/:id', (req, res) => {
     // "Use this caption look on every clip of this video"
     if (b.capStyleAll) db.prepare(`UPDATE clips SET cap_style=?, status=CASE WHEN status='rendering' THEN status ELSE 'pending' END, error=NULL WHERE job_id=? AND id<>? AND COALESCE(cap_style,'')<>?`).run(st, c.job_id, c.id, st);
   }
-  if (typeof b.postCaption === 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(b.postCaption.trim().slice(0, 2200) || null, c.id);
+  // An empty box means no post text at all (not the sentence it heard).
+  if (typeof b.postCaption === 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(b.postCaption.trim().slice(0, 2200), c.id);
   if (b.audioShift !== undefined) db.prepare('UPDATE clips SET audio_shift=? WHERE id=?').run(Math.max(-2, Math.min(2, Math.round((Number(b.audioShift) || 0) * 100) / 100)), c.id);
   db.prepare(`UPDATE clips SET start=?, end=?, text=?, text_edited=?, framing=?, captions=?, look=?, remove_text=?, title=? WHERE id=?`).run(
     start, end, text, edited,
