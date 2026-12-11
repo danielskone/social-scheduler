@@ -689,6 +689,9 @@ function lookLine(p, editable) {
     <span>${state}${note}</span></div>`;
 }
 
+// Plain words for where a post is at.
+const STATUS_WORDS = { scheduled: 'Scheduled', publishing: 'Going out now', published: 'Posted', failed: "Didn't work" };
+
 async function openPost(id) {
   const p = await api(`/posts/${id}`);
   const editable = p.targets.every((t) => t.status === 'scheduled' || t.status === 'failed') && !p.targets.some((t) => t.status === 'published');
@@ -699,20 +702,21 @@ async function openPost(id) {
     <h2 style="margin-top:0">${fmtDateTime(p.scheduled_at)}</h2>
     ${p.media_url ? (p.media_type === 'video' ? `<video src="${p.media_url}" ${p.thumb_url ? `poster="${p.thumb_url}"` : ''} controls playsinline preload="none"></video>` : `<img src="${p.media_url}" alt="">`) : ''}
     ${editable && p.targets.some((t) => t.platform === 'youtube') ? `<p><input type="text" id="dlg-title" maxlength="100" placeholder="YouTube title (optional)" value="${esc(p.title || '')}"></p>` : (p.title ? `<p><b>${esc(p.title)}</b></p>` : '')}
-    ${editable ? `<textarea id="dlg-caption" rows="5">${esc(p.caption)}</textarea>
-      <p><input type="datetime-local" id="dlg-when" value="${toLocalInput(new Date(p.scheduled_at))}"></p>`
+    ${editable ? `<label class="dlg-label" for="dlg-caption">Words</label><textarea id="dlg-caption" rows="5">${esc(p.caption)}</textarea>
+      <label class="dlg-label" for="dlg-when">When it goes out</label><p style="margin-top:0"><input type="datetime-local" id="dlg-when" value="${toLocalInput(new Date(p.scheduled_at))}"></p>`
       : wordsOnly ? `<textarea id="dlg-caption" rows="5">${esc(p.caption)}</textarea>
-      <p class="muted small">Fixing the words here changes them for the accounts that failed (sent when you tap Retry failed). Accounts it already went to keep the old words; fix those in the Facebook or Instagram app.</p>`
+      <p class="muted small">Fixing the words here changes them for the accounts that failed (sent when you tap Try again). Accounts it already went to keep the old words; fix those in the Facebook or Instagram app.</p>`
       : `<p style="white-space:pre-wrap">${esc(p.caption)}</p>`}
     ${p.media_type ? lookLine(p, editable) : ''}
+    <p class="dlg-label">Goes to</p>
     ${p.targets.map((t) => `<div class="target">${icon(t.platform)}${esc(t.account_name)}
-      <span class="status ${t.status}">${t.status}</span>
+      <span class="status ${t.status}">${STATUS_WORDS[t.status] || t.status}</span>
       ${t.permalink ? `<a href="${esc(t.permalink)}" target="_blank" rel="noopener">View</a>` : ''}
       ${t.error ? `<small class="muted">${esc(t.error)}</small>` : ''}</div>`).join('')}
     <div class="row" style="margin-top:16px">
-      ${editable || wordsOnly ? '<button class="btn primary" id="dlg-save">Save</button>' : ''}
-      ${p.targets.some((t) => t.status === 'failed') ? '<button class="btn" id="dlg-retry">Retry failed</button>' : ''}
-      <button class="btn" id="dlg-dup">Duplicate</button>
+      ${editable || wordsOnly ? '<button class="btn primary" id="dlg-save">Save changes</button>' : ''}
+      ${p.targets.some((t) => t.status === 'failed') ? '<button class="btn" id="dlg-retry">Try again</button>' : ''}
+      <button class="btn" id="dlg-dup">Make a copy</button>
       <button class="btn danger" id="dlg-delete">Delete</button>
       <button class="btn ghost" id="dlg-close">Close</button>
     </div>`;
@@ -769,6 +773,9 @@ async function renderCompose(dateIso, clipId) {
     ? accounts.map((a) => `<label><input type="checkbox" name="accountIds" value="${a.id}" data-platform="${a.platform}"${accounts.length === 1 ? ' checked' : ''}>
         ${icon(a.platform)}${esc(a.username ? '@' + a.username : a.name)}</label>`).join('')
     : `<span class="muted">No accounts yet. <a href="#accounts">Connect one first.</a></span>`;
+  $('#pick-all-accounts').textContent = 'Pick all';
+  $('#pick-all-accounts').hidden = accounts.length < 2;
+  $('#quick-times').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
   let when = dateIso ? new Date(dateIso) : new Date(Date.now() + 3600e3);
   if (!dateIso) when.setMinutes(0, 0, 0); // the next whole hour
   if (dateIso && !when.getHours() && !when.getMinutes()) when.setHours(9, 0, 0, 0); // a whole day picked: 9 AM
@@ -906,7 +913,7 @@ function updatePreview() {
   const checked = [...form.querySelectorAll('[name=accountIds]:checked')];
   const hasIg = checked.some((c) => c.dataset.platform === 'instagram');
   $('#title-field').hidden = !checked.some((c) => c.dataset.platform === 'youtube');
-  $('#caption-count').textContent = `${caption.length}${hasIg ? ' / 2200' : ''}`;
+  $('#caption-count').textContent = caption.length ? `${caption.length}${hasIg ? ' of 2,200' : ''} letters` : '';
   const first = accounts.find((a) => form.querySelector(`[name=accountIds][value="${a.id}"]:checked`));
   $('#preview-name').textContent = first ? (first.username ? '@' + first.username : first.name) : 'Your account';
   const av = $('.preview-head .vp-avatar, .preview-head .acct-av');
@@ -1053,7 +1060,7 @@ function showTimes() {
   const list = pickedTimes();
   const extra = document.querySelectorAll('#more-times input').length;
   const btn = $('#compose-form button[type="submit"]');
-  if (list.length <= 1) { $('#times-summary').textContent = ''; btn.textContent = 'Schedule'; return; }
+  if (list.length <= 1) { $('#times-summary').textContent = ''; btn.textContent = 'Schedule it'; return; }
   const clocks = [...new Set(list.map((d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })))];
   const days = new Set(list.map((d) => dayKey(d))).size;
   const fmtD = (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
@@ -1063,6 +1070,25 @@ function showTimes() {
 }
 function resetTimes() { $('#more-times').innerHTML = ''; $('#repeat').value = '1'; showTimes(); }
 $('#add-time').onclick = () => addTimeRow();
+// Quick times, so most posts need no date picker at all.
+$('#quick-times').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-quick]');
+  if (!b) return;
+  const d = new Date();
+  if (b.dataset.quick === '1h') { d.setTime(d.getTime() + 3600e3); d.setSeconds(0, 0); }
+  else if (b.dataset.quick === 'tonight') { d.setHours(19, 0, 0, 0); if (d < new Date()) d.setDate(d.getDate() + 1); }
+  else { d.setDate(d.getDate() + 1); d.setHours(b.dataset.quick === 'am' ? 9 : 18, 0, 0, 0); }
+  form.scheduledAt.value = toLocalInput(d);
+  $('#quick-times').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  showTimes();
+});
+form.scheduledAt.addEventListener('input', () => $('#quick-times').querySelectorAll('button').forEach((x) => x.classList.remove('on')));
+$('#pick-all-accounts').onclick = () => {
+  const boxes = [...form.querySelectorAll('input[name=accountIds]')];
+  const all = boxes.every((x) => x.checked);
+  boxes.forEach((x) => { x.checked = !all; x.dispatchEvent(new Event('change', { bubbles: true })); });
+  $('#pick-all-accounts').textContent = all ? 'Pick all' : 'Unpick all';
+};
 $('#repeat').onchange = showTimes;
 form.scheduledAt.addEventListener('input', showTimes);
 
@@ -1103,6 +1129,12 @@ async function submitPost(now) {
 }
 form.addEventListener('submit', (e) => { e.preventDefault(); submitPost(false); });
 $('#post-now').onclick = () => submitPost(true);
+
+// The More menu closes after a choice, or a tap anywhere else.
+document.addEventListener('click', (e) => {
+  const m = $('#cal-more');
+  if (m?.open && (!m.contains(e.target) || e.target.closest('.more-item'))) setTimeout(() => { m.open = false; }, 0);
+});
 
 // ---------- Import ----------
 $('#import-file').onchange = async (e) => {
@@ -1178,9 +1210,9 @@ $('#an-table thead').onclick = (e) => {
   drawAnalytics();
 };
 $('#an-refresh').onclick = async (e) => {
-  e.target.disabled = true; e.target.textContent = 'Refreshing…';
+  e.target.disabled = true; e.target.textContent = 'Updating…';
   try { await api('/analytics/refresh', { method: 'POST' }); await renderAnalytics(); }
-  finally { e.target.disabled = false; e.target.textContent = 'Refresh stats'; }
+  finally { e.target.disabled = false; e.target.textContent = 'Update the numbers'; }
 };
 
 function sparkline(values) {
@@ -1217,14 +1249,14 @@ function drawAnalytics() {
   // Tiles
   const tiles = [
     ['Posts', posts.length, prev.length, '📣'],
-    ['Engagement', sum(posts, 'eng'), sum(prev, 'eng'), '🔥'],
+    ['Likes, comments and shares', sum(posts, 'eng'), sum(prev, 'eng'), '🔥'],
     ['Likes', sum(posts, 'likes'), sum(prev, 'likes'), '❤️'],
     ['Comments', sum(posts, 'comments'), sum(prev, 'comments'), '💬'],
     ['Shares', sum(posts, 'shares'), sum(prev, 'shares'), '🔁'],
     ['Views', sum(posts, 'views'), sum(prev, 'views'), '👀'],
-    ['Avg. per post', posts.length ? sum(posts, 'eng') / posts.length : 0, prev.length ? sum(prev, 'eng') / prev.length : 0, '⭐'],
+    ['Average per post', posts.length ? sum(posts, 'eng') / posts.length : 0, prev.length ? sum(prev, 'eng') / prev.length : 0, '⭐'],
   ];
-  const tapTile = { Engagement: 'eng', Comments: 'eng', Views: 'views' };
+  const tapTile = { 'Likes, comments and shares': 'eng', Comments: 'eng', Views: 'views' };
   $('#an-tiles').innerHTML = tiles.map(([l, v, b, e]) => `<div class="tile${tapTile[l] ? ' tap' : ''}" ${tapTile[l] ? `data-tile="${tapTile[l]}" role="button" tabindex="0" title="See the posts behind this number"` : ''}><div class="label"><span class="emo">${e}</span>${l}</div>
     <div class="value">${fmtN(v)}</div><div class="sub">${change(v, b)} <span class="muted">vs last ${days} days</span></div></div>`).join('')
     + (failed ? `<a class="tile bad" href="#calendar"><div class="label"><span class="emo">⚠️</span>Failed posts</div><div class="value">${failed}</div><div class="sub muted">Open the calendar to retry</div></a>` : '');
@@ -1312,7 +1344,7 @@ function drawAnalytics() {
     return `<div class="tile follower"><div class="label"><span class="f-avatar">${pic}${icon(a.platform)}</span><span class="f-name">${esc(a.name)}</span></div>
       <div class="value">${last.toLocaleString()} <span class="chg ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff ? diff.toLocaleString() : 'no change'}</span></div>
       ${flat ? '<div class="f-flat">Steady this period</div>' : sparkline(series)}</div>`;
-  }).join('') || '<p class="muted">No follower data yet. Click "Refresh stats", and it will also update automatically every few hours.</p>';
+  }).join('') || '<p class="muted">No follower data yet. Tap "Update the numbers", and it will also update automatically every few hours.</p>';
 
   // Table
   const k = anSort.key;
