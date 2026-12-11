@@ -846,6 +846,8 @@ function startApp() {
   if (runs('scheduler')) scheduler.start();
   // On the Mac: posts Claude prepared in imports/ go onto the calendar by themselves.
   if (ownApp && runs('scheduler')) require('./autoimport').start();
+  // On the Mac: one time, remove the titles from posts not sent yet (Daniel asked 2026-12-11).
+  if (ownApp && runs('scheduler')) require('./cleartitles').runOnce('clear-titles-2026-12-11').catch((err) => console.error('[titles]', err.message));
   if (ownApp && runs('scheduler')) setTimeout(() => require('./spread').runOnce('spread-v1').catch((err) => console.error('[spread]', err.message)), 60e3).unref();
   if (runs('crm') && appsOnKeys.has('crm')) scheduler.startCrm();
   if (runs('clips') && appsOnKeys.has('clips')) clipper.start();
