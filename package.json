@@ -11,6 +11,7 @@
     "beta:status": "node scripts/beta.js status",
     "beta:invite-only": "node scripts/beta.js invite-only",
     "launch": "node scripts/beta.js launch",
+    "own-address": "node scripts/own-address.js",
     "reviewer": "node scripts/reviewer.js",
     "always-on": "node scripts/always-on.js",
     "stripe-setup": "node scripts/stripe-setup.js",

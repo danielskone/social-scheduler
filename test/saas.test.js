@@ -53,7 +53,13 @@ test('visitors who are not signed in see the welcome page, never the app', async
   const home = await b('/');
   assert.strictEqual(home.status, 302);
   assert.strictEqual(home.location, '/welcome');
-  assert.match((await b('/welcome')).text, /Start free trial/);
+  const welcome = (await b('/welcome')).text;
+  assert.match(welcome, /Start free trial/);
+  // "Install the app" works before signing in: the button, the helper and the app's manifest are public.
+  assert.match(welcome, /data-install/);
+  assert.match(welcome, /rel="manifest"/);
+  assert.match((await b('/install.js')).text, /beforeinstallprompt/);
+  assert.strictEqual((await b('/manifest.webmanifest')).data.name, 'Viral Post');
   // The CRM sales page is public too, and sends people to sign up.
   const deal = await b('/deal');
   assert.strictEqual(deal.status, 200);

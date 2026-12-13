@@ -23,14 +23,23 @@ input[type=text],input[type=email],input[type=password],input[type=number],selec
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
 .scroll{overflow-x:auto}td form{display:inline}td .btn{padding:5px 10px;font-size:13px;margin:2px 0}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:8px 0 18px}.feat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.feat .ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;margin-bottom:10px}
+.feat .ico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.feat h3{margin:0 0 4px;font-size:17px}.feat p{margin:0;color:var(--muted);font-size:15px}
+.steps3{counter-reset:s;list-style:none;padding:0;margin:0}.steps3 li{counter-increment:s;display:flex;gap:12px;align-items:flex-start;margin:0 0 12px}
+.steps3 li::before{content:counter(s);flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--brand),var(--brand2))}
+.trust{display:flex;gap:6px 16px;flex-wrap:wrap;justify-content:center;color:var(--muted);font-size:14px;margin-top:10px}.btn.big{padding:14px 26px;font-size:17px}
+[hidden]{display:none!important}
 `;
 
 function layout(title, body, { wide = false } = {}) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow"><title>${esc(title)} · Viral Post</title>
-<link rel="icon" href="/icons/icon-192.png"><style>${CSS}</style></head>
-<body><main class="${wide ? 'wide' : ''}"><a class="logo" href="/"><img src="/icons/icon-192.png" alt="">Viral Post</a>${body}</main></body></html>`;
+<link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><link rel="manifest" href="/manifest.webmanifest">
+<meta name="application-name" content="Viral Post"><meta name="apple-mobile-web-app-title" content="Viral Post"><meta name="theme-color" content="#7c3aed">
+<style>${CSS}</style></head>
+<body><main class="${wide ? 'wide' : ''}"><a class="logo" href="/"><img src="/icons/icon-192.png" alt="">Viral Post</a>${body}</main><script src="/install.js" defer></script></body></html>`;
 }
 
 const msg = (error, ok) => `${error ? `<p class="err">${esc(error)}</p>` : ''}${ok ? `<p class="ok">${esc(ok)}</p>` : ''}`;
@@ -52,14 +61,27 @@ function welcome({ priceLabel, trialDays, signupsOpen, beta, platforms }) {
 </div>
 <p class="muted small" style="text-align:center"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>`);
   }
+  const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const install = '<button type="button" class="btn" data-install hidden>Install the app</button>';
   return layout('Schedule your social posts', `
 <div class="hero">
-  <h1>Plan a month of posts in one sitting</h1>
-  <p class="muted">Schedule to ${esc(platformList(platforms))}, track what works, and keep your contacts in a simple CRM.</p>
-  <p><b>${esc(priceLabel)}</b>${trialDays ? ` · ${trialDays}-day free trial` : ''}</p>
-  <div class="row">${signupsOpen ? '<a class="btn primary" href="/signup">Start free trial</a>' : ''}<a class="btn" href="/login">Sign in</a></div>
+  <h1>Post everywhere, without the work</h1>
+  <p class="muted">Write a post once. Viral Post puts it on ${esc(platformList(platforms))} at the time you pick, even when you are busy.</p>
+  <p><b>${esc(priceLabel)}</b>${trialDays ? ` · ${trialDays} days free` : ''}</p>
+  <div class="row">${signupsOpen ? '<a class="btn primary big" href="/signup">Start free trial</a>' : ''}<a class="btn big" href="/login">Sign in</a></div>
+  <div class="trust"><span>✓ No card needed to start</span><span>✓ Cancel any time</span><span>✓ Works on iPhone, Android, Mac and PC</span></div>
 </div>
-<p class="muted small" style="text-align:center"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>`);
+<div class="feats">
+  <div class="feat"><div class="ico">${svg('<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>')}</div><h3>Plan a month in one sitting</h3><p>Pick a day and time, or tap Tomorrow 9 AM. Drag posts around on the calendar.</p></div>
+  <div class="feat"><div class="ico">${svg('<circle cx="6.5" cy="6.5" r="2.8"/><circle cx="6.5" cy="17.5" r="2.8"/><path d="M8.6 8.3 20 18M8.6 15.7 20 6"/>')}</div><h3>Long video to short clips</h3><p>Viral Clips finds the best parts of a long video and adds captions, ready for Reels.</p></div>
+  <div class="feat"><div class="ico">${svg('<path d="M5 20V12M10 20V6M15 20v-9M20 20V9"/>')}</div><h3>See what works</h3><p>Likes, comments, shares and views for every post, in one place.</p></div>
+</div>
+<div class="card">
+  <h2>How it works</h2>
+  <ol class="steps3"><li><span><b>Make your free account.</b> It takes a minute.</span></li><li><span><b>Connect your Facebook Page and Instagram.</b> Sign in with Facebook. Your password stays with Facebook.</span></li><li><span><b>Write a post and pick a time.</b> Viral Post does the rest.</span></li></ol>
+  <div class="row" style="justify-content:flex-start">${signupsOpen ? '<a class="btn primary" href="/signup">Start free trial</a>' : ''}${install}</div>
+</div>
+<p class="muted small" style="text-align:center"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>`, { wide: true });
 }
 
 function signup({ error = '', values = {}, trialDays, signupsOpen, owner = false }) {
@@ -76,7 +98,8 @@ function signup({ error = '', values = {}, trialDays, signupsOpen, owner = false
   <label class="check"><input type="checkbox" name="terms" value="1" required> <span>I agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
   <button class="btn primary full" type="submit">Create account</button>
   <p class="muted small" style="margin-top:14px">Already have an account? <a href="/login">Sign in</a></p>
-</form>`);
+</form>
+${owner ? '' : '<div class="trust"><span>✓ No card needed to start</span><span>✓ Cancel any time</span></div>'}`);
 }
 
 function login({ error = '', ok = '', email = '', signupsOpen }) {
@@ -185,7 +208,7 @@ ${access.ok ? '' : '<p class="err">Their plan needs attention. Ask them to open 
   const field = (k, label, type = 'text', ph = '') => `<label for="${k}">${label}</label><input id="${k}" type="${type}" name="${k}" value="${type === 'password' ? '' : esc(s[k])}" placeholder="${esc(type === 'password' && s[k] ? '(saved, leave empty to keep)' : ph)}" autocomplete="off">`;
 
   return layout('Your account', `
-<div class="top"><h1>Your account</h1><div>${access.ok ? '<a class="btn primary" href="/">Open Viral Post</a> ' : ''}${isAdmin ? '<a class="btn" href="/admin">Customers</a> ' : ''}<a class="btn" href="/logout">Sign out</a></div></div>
+<div class="top"><h1>Your account</h1><div>${access.ok ? '<a class="btn primary" href="/">Open Viral Post</a> ' : ''}${isAdmin ? '<a class="btn" href="/admin">Customers</a> ' : ''}<button type="button" class="btn" data-install hidden>Install the app</button> <a class="btn" href="/logout">Sign out</a></div></div>
 ${msg(error, ok)}
 <div class="card"><h2>Plan ${statusPill(user.status)}</h2>${plan}${buttons}</div>
 <form class="card" method="post" action="/account/email">
