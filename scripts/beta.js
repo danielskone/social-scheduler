@@ -117,7 +117,8 @@ async function on() {
   writeEnv({
     // After npm run launch the site stays open to the public, also when npm run beta runs again.
     SAAS_BETA: env.SAAS_LAUNCHED === '1' ? '0' : '1',
-    SAAS_PUBLIC_URL: address,
+    // After launch, your own address (npm run own-address) stays the main one.
+    SAAS_PUBLIC_URL: env.SAAS_LAUNCHED === '1' && env.SAAS_CUSTOM_URL ? env.SAAS_CUSTOM_URL : address,
     SAAS_ADMIN_EMAIL: email,
     SAAS_PORT: String(PORT),
     SAAS_SIGNUPS: env.SAAS_SIGNUPS || 'closed',
@@ -191,11 +192,17 @@ function launch() {
   const label = !env.SAAS_PRICE_LABEL || /beta/i.test(env.SAAS_PRICE_LABEL) ? '"$19/month"' : env.SAAS_PRICE_LABEL;
   // New customers get 14 free days (Daniel's choice, 2026-12-02). People who already signed up
   // keep the trial end date they got, so testers are not affected.
-  writeEnv({ SAAS_LAUNCHED: '1', SAAS_BETA: '0', SAAS_SIGNUPS: 'open', SAAS_PRICE_LABEL: label, SAAS_TRIAL_DAYS: '14' });
+  // Your own address (npm run own-address) becomes the main one now.
+  const site = env.SAAS_CUSTOM_URL || env.SAAS_PUBLIC_URL;
+  const moved = site !== env.SAAS_PUBLIC_URL;
+  writeEnv({ SAAS_LAUNCHED: '1', SAAS_BETA: '0', SAAS_SIGNUPS: 'open', SAAS_PRICE_LABEL: label, SAAS_TRIAL_DAYS: '14', SAAS_PUBLIC_URL: site });
   restartIfOn();
   console.log(`
 VIRAL POST IS OPEN FOR CUSTOMERS.
-Sign up page: ${env.SAAS_PUBLIC_URL}/signup
+Sign up page: ${site}/signup${moved ? `
+Your own address is now the main one. One more step so customers can connect Facebook:
+In your Meta app, open Facebook Login for Business, Settings: https://developers.facebook.com/apps/
+Under Valid OAuth Redirect URIs, add ${site}/auth/facebook/callback and click Save changes.` : ''}
 Price shown: ${label.replace(/"/g, '')}, after 14 free days.
 ${env.STRIPE_SECRET_KEY ? 'Payments: Stripe is on.' : 'Payments are OFF. Run npm run stripe-setup to switch them on.'}
 To go back to invite only, run npm run beta:invite-only`);

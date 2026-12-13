@@ -87,7 +87,8 @@ function buildAppMenu() {
   box.innerHTML = `<div class="app-switch-title">Your apps</div>${list}`;
   box.hidden = false;
   const pop = $('#app-switch-pop');
-  pop.innerHTML = `<div class="app-switch-title">Your apps</div>${list}`;
+  pop.innerHTML = `<div class="app-switch-title">Your apps</div>${list}<button type="button" class="install-btn" data-install hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10 12 14.5 16.5 10"/><path d="M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/></svg><span>Install the app</span></button>`;
+  window.VPInstall?.draw();
   const btn = $('#app-switch-btn');
   btn.hidden = false;
   btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };

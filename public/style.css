@@ -1096,3 +1096,9 @@ input.big-file::file-selector-button { border: 0; border-radius: 10px; backgroun
 .clip-job-title { flex-wrap: wrap; }
 .clip-job-title .grow { min-width: 240px; }
 .clip-title:empty { display: none; }
+
+/* Install the app button (sidebar on a computer, Your apps menu on a phone). */
+.install-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 12px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 12px; background: var(--accent-soft); color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
+.install-btn[hidden] { display: none; }
+.install-btn svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.app-switch-pop .install-btn { margin: 8px 0 2px; }

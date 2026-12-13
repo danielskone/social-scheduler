@@ -98,6 +98,8 @@ function createGateway(opts = {}) {
   const docs = path.join(__dirname, '..', '..', 'docs');
   app.get('/terms', (req, res) => res.sendFile(path.join(docs, 'terms.html')));
   app.get('/privacy', (req, res) => res.sendFile(path.join(docs, 'privacy.html')));
+  // Public so the sign-up pages can offer "Install the app" before anyone signs in.
+  app.get(['/install.js', '/manifest.webmanifest'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(__dirname, '..', '..', 'public', req.path.slice(1))));
   app.use('/icons', express.static(path.join(__dirname, '..', '..', 'public', 'icons'), { maxAge: '7d' }));
 
   // ---- Public links of each customer: pictures for Instagram, sign-up forms, booking pages, invoices, review links ----
