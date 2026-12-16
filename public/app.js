@@ -935,6 +935,7 @@ function updatePreview() {
     media.dataset.clip = clipKey;
     media.innerHTML = `<video src="${esc(composeClip.url)}" poster="${esc(composeClip.poster_url || '')}" controls playsinline></video>`;
   }
+  window.drawFit?.(); // Fit each app previews (fill.js)
 }
 form.addEventListener('input', updatePreview);
 form.addEventListener('change', () => updateTikTok());
@@ -1107,6 +1108,7 @@ async function submitPost(now) {
   if (!form.media.files[0] && composeClip) fd.set('clipId', composeClip.id);
   fd.set('look', lookState.look);
   fd.set('removeText', lookState.removeText ? '1' : '0');
+  fd.set('fit', $('#fit-each').checked ? '1' : '0');
   if (ttOn()) fd.set('tiktok', JSON.stringify(ttChoices()));
   const msg = $('#compose-msg');
   msg.textContent = 'Saving…';
@@ -1240,6 +1242,7 @@ async function renderAnalytics() {
 }
 
 function drawAnalytics() {
+  window.drawViewsHero?.(anData); // the big views counter (fill.js)
   const { posts: allPosts, previous: allPrev, followers, days, failed } = anData;
   const platforms = [...new Set([...allPosts.map((p) => p.platform), ...accounts.map((a) => a.platform)])];
   $('#an-filter').innerHTML = ['all', ...platforms].map((pl) => `<button type="button" data-pl="${pl}" class="${anPlatform === pl ? 'on' : ''}">${pl === 'all' ? 'All platforms' : `${icon(pl)}${NAMES[pl]}`}</button>`).join('');

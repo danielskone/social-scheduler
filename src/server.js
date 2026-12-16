@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const look = require('./look');
+const fit = require('./fit');
 const gif = require('./gif');
 const os = require('os');
 const config = require('./config');
@@ -45,6 +46,7 @@ if (config.tenantKey) {
 app.use('/api/crm/biztemplates/upload', express.json({ limit: '4mb' }));
 // Backup files sent back from your computer.
 app.use('/api/crm/backups/upload', express.raw({ type: () => true, limit: '1gb' }));
+app.use('/api/plan', express.json({ limit: '2mb' })); // Fill my month: many captions at once
 app.use(express.json());
 // Private app: ask search engines never to list it.
 app.use((req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
@@ -493,11 +495,7 @@ api.post('/posts', upload.single('media'), async (req, res) => {
   if (!times.length) times = [req.body.scheduledAt];
   let error = times.length > 100 ? 'That is more than 100 posts at once. Pick fewer times or days.' : null;
   for (const t of times) error ||= validatePost({ caption, scheduledAt: t, accountIds, mediaType });
-  // With a look on, the finished photo is always a JPG, so Instagram takes PNGs too.
-  if (!error && req.file?.mimetype === 'image/png' && !lk.look && !lk.removeText && accountIds.length &&
-      db.prepare(`SELECT 1 FROM accounts WHERE platform='instagram' AND id IN (${accountIds.map(() => '?').join(',')})`).get(...accountIds)) {
-    error = 'Instagram only accepts JPG photos. Please save the image as a JPG.';
-  }
+  // PNG photos are fine for Instagram too: Fit each app makes a JPG copy for it (src/fit.js).
   // TikTok choices (only sent when TikTok posts by itself).
   const tt = req.body.tiktok ? tiktok.cleanSettings(req.body.tiktok) : { settings: null };
   if (!error && tt.error) error = tt.error;
@@ -512,6 +510,7 @@ api.post('/posts', upload.single('media'), async (req, res) => {
       .run(caption, req.file?.filename || clipFile || null, mediaType, new Date(when).toISOString(), (req.body.title || '').trim() || null,
         mediaType ? lk.look : null, mediaType ? lk.removeText : 0, clipFile ? Number(req.body.clipId) : null);
     if (tt.settings) db.prepare('UPDATE posts SET tiktok=? WHERE id=?').run(JSON.stringify(tt.settings), lastInsertRowid);
+    db.prepare('UPDATE posts SET fit=? WHERE id=?').run(/^(0|false|off)$/i.test(String(req.body.fit ?? '1')) ? 0 : 1, lastInsertRowid);
     const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
     accountIds.forEach((a) => ins.run(lastInsertRowid, a));
     return lastInsertRowid;
@@ -559,6 +558,86 @@ api.post('/posts/from-clips', (req, res) => {
   // Clips from other videos may already be at these times: keep an hour between posts per account.
   const moved = require('./spread').run().length;
   res.status(201).json({ created: ids.length, moved, first: list.map((p) => p.scheduledAt).sort()[0] });
+});
+
+// ---------- Fill my month ----------
+// Pick your accounts, add a few photos and videos and some words, say how many posts a day,
+// and the whole month is planned: every day gets posts at your best times (from your own
+// numbers in Analytics), the photos, videos and words take turns, and Fit each app gives every
+// app the right shape. Photos skip TikTok and YouTube (they only take videos).
+// Step 1: each photo or video is sent here first, one at a time (so big videos are fine).
+api.post('/plan/upload', upload.single('media'), async (req, res) => {
+  const gifError = await gifToVideo(req);
+  if (gifError) return res.status(400).json({ error: gifError });
+  if (!req.file) return res.status(400).json({ error: 'That file type can\'t be used. Use JPG, PNG, GIF, MP4 or MOV.' });
+  const type = req.file.mimetype.startsWith('video') ? 'video' : 'image';
+  res.status(201).json({ file: req.file.filename, type, url: `/media/${req.file.filename}`, thumb_url: `/thumb/${req.file.filename}` });
+});
+
+// Your best hours to post, from your own published posts (most likes, comments and shares on
+// average). Hours are at least 2 hours apart, between 8 AM and 9 PM. Not enough posts yet: good
+// everyday times are used.
+function bestHours(perDay, now = Date.now()) {
+  const rows = db.prepare(`SELECT t.published_at, t.likes, t.comments, t.shares FROM post_targets t
+    WHERE t.status='published' AND t.published_at >= ?`).all(new Date(now - 90 * 864e5).toISOString());
+  const by = {};
+  for (const r of rows) {
+    const h = new Date(r.published_at).getHours();
+    if (h < 8 || h > 21) continue;
+    (by[h] ||= { n: 0, e: 0 }); by[h].n++; by[h].e += (r.likes || 0) + (r.comments || 0) + (r.shares || 0);
+  }
+  const ranked = Object.entries(by).filter(([, x]) => x.n >= 2 && x.e > 0).map(([h, x]) => ({ h: Number(h), avg: x.e / x.n })).sort((a, b) => b.avg - a.avg);
+  const picked = [];
+  const fits = (h) => picked.every((p) => Math.abs(p - h) >= 2);
+  for (const r of ranked) if (picked.length < perDay && fits(r.h)) picked.push(r.h);
+  const fromData = picked.length;
+  for (const h of [12, 18, 9, 15, 20, 10, 14, 17, 19, 8, 11, 13, 16, 21]) if (picked.length < perDay && fits(h)) picked.push(h);
+  return { hours: picked.sort((a, b) => a - b), fromData };
+}
+api.get('/plan/best-times', (req, res) => res.json(bestHours(Math.min(5, Math.max(1, Number(req.query.perDay) || 1)))));
+
+// Step 2: make the posts. Body: { accountIds, files: [{ file, type }], captions: [..], times: [iso..] }
+api.post('/plan', (req, res) => {
+  const b = req.body || {};
+  const accountIds = [].concat(b.accountIds || []).map(Number).filter(Boolean);
+  const files = (Array.isArray(b.files) ? b.files : []).slice(0, 60)
+    .filter((f) => /^[\w.-]+$/.test(String(f?.file || '')) && fs.existsSync(path.join(config.mediaDir, String(f.file))))
+    .map((f) => ({ file: String(f.file), type: f.type === 'video' ? 'video' : 'image' }));
+  const captions = (Array.isArray(b.captions) ? b.captions : []).map((c) => String(c || '').trim()).filter(Boolean).slice(0, 200);
+  const times = [...new Set((Array.isArray(b.times) ? b.times : []).filter((t) => !isNaN(Date.parse(t))).map((t) => new Date(t).toISOString()))].sort();
+  if (!accountIds.length) return res.status(400).json({ error: 'Pick at least one account.' });
+  if (!files.length && !captions.length) return res.status(400).json({ error: 'Add at least one photo or video, or some words.' });
+  if (!times.length) return res.status(400).json({ error: 'Pick the days to fill.' });
+  if (times.length > 300) return res.status(400).json({ error: 'That is more than 300 posts. Pick fewer posts a day or fewer days.' });
+  if (Date.parse(times[0]) < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The first time has already passed. Start from tomorrow.' });
+  const accts = db.prepare(`SELECT id, platform FROM accounts WHERE id IN (${accountIds.map(() => '?').join(',')})`).all(...accountIds);
+  if (accts.length !== accountIds.length) return res.status(400).json({ error: 'Unknown account.' });
+  const tooLong = captions.find((c) => c.length > 2200);
+  if (tooLong && accts.some((a) => a.platform === 'instagram')) return res.status(400).json({ error: 'One of the captions is longer than Instagram allows (2,200 letters).' });
+
+  // Who can take what: Instagram needs a photo or video, TikTok and YouTube need a video.
+  const takes = (a, type) => (a.platform === 'tiktok' || a.platform === 'youtube' ? type === 'video' : a.platform === 'instagram' ? Boolean(type) : true);
+  const lk = look.pick(b.look, b.removeText);
+  let skipped = 0;
+  const plan = times.map((when, i) => {
+    const m = files.length ? files[i % files.length] : null;
+    const caption = captions.length ? captions[i % captions.length] : '';
+    const to = accts.filter((a) => takes(a, m?.type || null)).map((a) => a.id);
+    return { when, m, caption, to };
+  });
+  const ids = db.transaction(() => plan.map((p) => {
+    if (!p.to.length) { skipped++; return null; }
+    const { lastInsertRowid } = db.prepare('INSERT INTO posts (caption, media_file, media_type, scheduled_at, look, remove_text, fit) VALUES (?,?,?,?,?,?,1)')
+      .run(p.caption, p.m?.file || null, p.m?.type || null, p.when, p.m ? lk.look : null, p.m ? lk.removeText : 0);
+    const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
+    p.to.forEach((a) => ins.run(lastInsertRowid, a));
+    return lastInsertRowid;
+  }))().filter(Boolean);
+  const photoSkips = plan.some((p) => p.m?.type === 'image') && accts.some((a) => a.platform === 'tiktok' || a.platform === 'youtube');
+  look.work().catch(() => {});
+  // Other posts may already be at these times: keep an hour between posts on each account.
+  const moved = require('./spread').run().length;
+  res.status(201).json({ created: ids.length, skipped, moved, photoSkips, first: times[0], last: times[times.length - 1] });
 });
 
 api.get('/posts', (req, res) => {
@@ -744,7 +823,15 @@ api.get('/analytics', (req, res) => {
     SELECT a.id AS account_id, a.platform, a.name, a.picture_url, f.taken_on, f.followers
     FROM follower_snapshots f JOIN accounts a ON a.id=f.account_id
     WHERE f.taken_on >= ? ORDER BY f.taken_on`).all(before.slice(0, 10));
-  res.json({ days, posts, previous, failed, followers, since });
+  // The big views counter: every view on every post you ever published, and how many came before
+  // this period (so the growth line starts at the right height).
+  const total = db.prepare(`SELECT COALESCE(SUM(views),0) AS views, COUNT(*) AS posts,
+    COALESCE(SUM(CASE WHEN published_at < ? THEN views END),0) AS viewsBefore
+    FROM post_targets WHERE status='published'`).get(since);
+  const perPlatform = Object.fromEntries(db.prepare(`SELECT a.platform, COUNT(*) AS n FROM post_targets t JOIN accounts a ON a.id=t.account_id
+    WHERE t.status='published' GROUP BY a.platform`).all().map((r) => [r.platform, r.n]));
+  const sendingNow = db.prepare(`SELECT COUNT(*) AS n FROM post_targets WHERE status='publishing'`).get().n;
+  res.json({ days, posts, previous, failed, followers, since, total: { ...total, perPlatform, sendingNow } });
 });
 
 // Who commented on one published post, and what they said. Official APIs only; TikTok

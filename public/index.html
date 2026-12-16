@@ -61,6 +61,7 @@
               <button type="button" class="more-item danger" id="delete-all" title="Delete every post that hasn't gone out yet">Delete all posts not sent yet</button>
             </div>
           </details>
+          <button type="button" class="btn fill-btn" id="fill-month" title="Plan a whole month of posts at once">✨ Fill my month</button>
           <a class="btn primary" href="#compose">+ New post</a>
         </div>
       </header>
@@ -123,6 +124,13 @@
             <input type="file" name="media" class="big-file" accept="image/jpeg,image/png,image/gif,video/mp4,video/quicktime">
             <small class="muted" id="gif-note" hidden>GIFs post as a short video, so they move on Facebook, Instagram, TikTok and YouTube.</small>
           </label>
+          <div class="field fit-field" id="fit-field" hidden>
+            <label class="check"><input type="checkbox" id="fit-each" checked> <span><b>Fit each app</b> <small class="muted">The right shape for every app. Nothing gets cut off.</small></span></label>
+            <div class="fit-card" id="fit-card" hidden>
+              <div class="fit-head"><b>How it looks on each app</b><small class="muted" id="fit-note"></small></div>
+              <div class="fit-row" id="fit-row"></div>
+            </div>
+          </div>
           <div class="field look-field" id="look-field" hidden>
             <span>Look <small>(made on your Mac, free)</small></span>
             <div class="seg" id="look-seg" role="tablist" aria-label="Look">
@@ -256,8 +264,10 @@
           <button class="btn ghost" id="an-refresh">Update the numbers</button>
         </div>
       </header>
+      <div id="an-hero" class="an-hero"></div>
       <div id="an-filter" class="pl-filter"></div>
       <div id="an-tiles" class="tiles"></div>
+      <div id="an-wall" class="an-wall"></div>
       <div class="an-grid">
         <div class="panel an-chart-panel">
           <div class="panel-head"><h2>Likes, comments and shares by day</h2><span class="muted small" id="an-chart-note"></span></div>
@@ -440,6 +450,7 @@
 
   <div class="app-switch-pop" id="app-switch-pop" hidden></div>
   <dialog id="post-dialog"></dialog>
+  <dialog id="plan-dialog" class="plan-dialog" aria-label="Fill my month"></dialog>
   <dialog id="an-dialog" class="an-dialog"></dialog>
   <div id="hover-card" class="hover-card" hidden></div>
   <dialog id="contact-dialog" class="wide"></dialog>
@@ -466,6 +477,7 @@
   <script src="/crm-extra8.js"></script>
   <script src="/crm.js"></script>
   <script src="/app.js"></script>
+  <script src="/fill.js"></script>
   <script src="/clips.js"></script>
   <script src="/tour.js"></script>
   <script src="/install.js"></script>
