@@ -56,9 +56,10 @@ function drawPlanTimes() {
 function drawPlanFiles() {
   const box = $('#plan-files');
   box.innerHTML = plan.files.map((f, i) => `<div class="plan-file ${f.error ? 'bad' : f.file ? '' : 'busy'}" title="${esc(f.name)}">
-      ${f.preview ? (f.type === 'video' ? `<video src="${f.preview}" muted playsinline preload="metadata"></video>` : `<img src="${f.preview}" alt="">`) : '<span class="pf-none">?</span>'}
+      ${f.thumb ? `<img src="${esc(f.thumb)}" alt="" onerror="this.outerHTML='<video src=&quot;${f.preview}#t=0.1&quot; muted playsinline preload=&quot;metadata&quot;></video>'">`
+        : f.preview ? (f.type === 'video' ? `<video src="${f.preview}#t=0.1" muted playsinline preload="metadata"></video>` : `<img src="${f.preview}" alt="">`) : '<span class="pf-none">?</span>'}
       ${f.type === 'video' ? '<span class="pf-vid">▶</span>' : ''}
-      <span class="pf-state">${f.error ? 'Failed' : f.file ? '' : `${f.pct || 0}%`}</span>
+      <span class="pf-state">${f.error ? 'Failed' : f.file ? '' : `${f.pct || 0}%`}</span>${f.file ? '<span class="pf-done" aria-label="Uploaded">✓</span>' : ''}
       <button type="button" class="pf-x" data-x="${i}" aria-label="Remove">×</button></div>`).join('');
   drawPlanSummary();
 }
@@ -98,7 +99,8 @@ function uploadPlanFile(entry, file) {
     x.onload = () => {
       let r = {};
       try { r = JSON.parse(x.responseText); } catch { /* not JSON */ }
-      if (x.status === 201) Object.assign(entry, { file: r.file, type: r.type });
+      // Finished: show the Mac's own preview picture (iPhone shows a blank box for a video it hasn't played).
+      if (x.status === 201) Object.assign(entry, { file: r.file, type: r.type, thumb: r.thumb_url });
       else entry.error = r.error || `Upload failed (${x.status})`;
       resolve();
     };
