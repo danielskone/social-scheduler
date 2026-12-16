@@ -17,6 +17,7 @@ const campaigns = require('../crm/server/campaigns');
 const gcal = require('../crm/server/gcal');
 const thumbs = require('./thumbs');
 const look = require('./look');
+const fit = require('./fit');
 
 const publishers = { facebook: meta.publishFacebook, instagram: meta.publishInstagram, youtube: youtube.publishYouTube, tiktok: tiktok.publishTikTok };
 const postStats = { facebook: meta.facebookPostStats, instagram: meta.instagramPostStats, youtube: youtube.videoStats, tiktok: tiktok.videoStats };
@@ -95,6 +96,8 @@ async function publishDue(now = new Date()) {
         if (row.media_source_url && !row.media_file) {
           row.media_file = await media.ensureMedia(row.id).catch((e) => { throw Object.assign(e, { stage: 'media' }); });
         }
+        // Fit each app: the right shape for this app (Instagram photo sizes, tall videos for Reels and TikTok).
+        row.media_file = await fit.fileFor(row.platform, row);
         const res = await publishers[row.platform](account, row);
         db.prepare(`UPDATE post_targets SET status='published', external_post_id=?, permalink=?, published_at=?, retry_at=NULL WHERE id=?`)
           .run(res.id, res.permalink, new Date().toISOString(), row.target_id);
@@ -242,7 +245,9 @@ function start() {
   cron.schedule('*/2 * * * *', () => media.prefetch().then(() => thumbs.warm(db)).catch((e) => console.error(e)));
   // Hollywood look: make the finished photos and videos for upcoming posts ahead of time.
   cron.schedule('* * * * *', () => look.work().catch((e) => console.error(e)));
-  cron.schedule('25 4 * * *', () => { try { look.cleanUp(); } catch (e) { console.error(e); } });
+  cron.schedule('25 4 * * *', () => { try { look.cleanUp(); fit.cleanUp(); } catch (e) { console.error(e); } });
+  // Fit each app: make the right-shaped copies for posts going out in the next hour.
+  cron.schedule('*/2 * * * *', () => fit.work().catch((e) => console.error(e)));
   cron.schedule('7-59/15 * * * *', () => headsUp().catch((e) => console.error(e)));
   cron.schedule('17 */3 * * *', () => refreshStats().catch((e) => console.error(e)));
 }
