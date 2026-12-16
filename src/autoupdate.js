@@ -1,5 +1,5 @@
 // Automatic updates on the Mac, so nobody has to open Terminal.
-// Viral Post checks GitHub every 30 minutes. When there is a new version it waits until no post
+// Viral Post checks GitHub every 10 minutes. When there is a new version it waits until no post
 // is going out or due in the next 10 minutes, runs the same update as `npm run update`, writes
 // the new version number, and buzzes the phone. Every app (Viral Post, Viral Touch CRM, Viral
 // Clips) notices the new number within a minute, waits until it isn't busy, and stops; macOS
@@ -14,7 +14,7 @@ const REPO = 'danielskone/social-scheduler';
 const root = path.join(__dirname, '..');
 const versionFile = () => path.join(config.dataDir, 'app-version.txt');
 const logFile = () => path.join(config.dataDir, 'update.log');
-const CHECK_EVERY = 30 * 60e3;
+const CHECK_EVERY = 10 * 60e3;
 const RETRY_FAILED_AFTER = 6 * 3600e3;
 
 const readVersion = () => { try { return fs.readFileSync(versionFile(), 'utf8').trim(); } catch { return ''; } };
@@ -112,7 +112,7 @@ function start(appKey, { busy } = {}) {
   if (!enabled()) return;
   watchVersion({ busy });
   if (appKey !== 'scheduler') return;
-  setTimeout(() => check(), 3 * 60e3).unref(); // a few minutes after start, then every 30 minutes
+  setTimeout(() => check(), 3 * 60e3).unref(); // a few minutes after start, then every 10 minutes
   setInterval(() => check(), CHECK_EVERY).unref();
 }
 
