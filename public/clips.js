@@ -73,6 +73,7 @@ const CI = {
   cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>',
   cut: '<svg viewBox="0 0 24 24"><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8 20 18M8.6 16 20 6"/></svg>',
   retry: '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4"/></svg>',
+  brand: '<svg viewBox="0 0 24 24"><path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.3 5.6L12 15.9 7 18.8l1.3-5.6L4 9.5 9.6 9z"/></svg>',
 };
 
 function jobHead(job) {
@@ -94,6 +95,7 @@ function jobHead(job) {
       ${!working && job.status === 'ready' && job.source_url ? `<button class="btn ghost" data-job-pick="${job.id}" title="Scrub through the whole video and make a clip from any part">${CI.cut}Make my own clip</button>` : ''}
       ${!working && job.clips.length ? `<button class="btn ghost" data-job-fix="${job.id}" title="Fix misheard words in every clip and post">${CI.edit}Fix a word everywhere</button>` : ''}
       ${!working && job.clips.length ? `<button class="btn ghost" data-job-text="${job.id}" title="One post text and one name for every clip, or take them off every clip">${CI.edit}Post text and name for all</button>` : ''}
+      ${!working && job.clips.length ? `<button class="btn ghost" data-job-brand="${job.id}" title="Put a business logo, name, location and phone on this video's clips">${CI.brand}${job.brand?.set ? `Branding: ${esc(job.brand.name || 'on')}` : 'Add branding'}</button>` : ''}
       ${!working && ready ? `<button class="btn primary" data-job-plan="${job.id}">${CI.cal}${picks ? `Schedule ${picks} picked` : 'Schedule all clips'}</button>` : ''}
       <button class="iconbtn danger" data-job-del="${job.id}" title="Delete this video and its clips" aria-label="Delete this video and its clips">${CI.trash}</button>
     </div>
@@ -290,13 +292,14 @@ $('#clip-jobs').addEventListener('change', (e) => {
 
 // ---------- Buttons on clips and videos ----------
 $('#clip-jobs').addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-job-pick],[data-job-plan],[data-job-fix],[data-job-text],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
+  const t = e.target.closest('[data-job-pick],[data-job-plan],[data-job-fix],[data-job-text],[data-job-brand],[data-job-del],[data-job-retry],[data-clip-edit],[data-clip-del],[data-clip-view],[data-clip-remake]');
   if (!t) return;
   if (t.dataset.clipView) { openClipViewer(Number(t.dataset.clipView)); return; }
   if (t.dataset.jobPick) { openPartPicker(Number(t.dataset.jobPick)); return; }
   if (t.dataset.jobPlan) { openSchedulePlanner(Number(t.dataset.jobPlan)); return; }
   if (t.dataset.jobFix) { openWordFix(Number(t.dataset.jobFix)); return; }
   if (t.dataset.jobText) { openTextAll(Number(t.dataset.jobText)); return; }
+  if (t.dataset.jobBrand) { openBranding(Number(t.dataset.jobBrand)); return; }
   try {
     if (t.dataset.clipRemake) await api(`/clips/clip/${t.dataset.clipRemake}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (t.dataset.jobDel) {
@@ -341,6 +344,7 @@ function openClipEditor(id) {
     <label class="field"><span>Post text <small>What people read under the video. Used when you schedule this clip.</small></span>
       <textarea name="postCaption" rows="4" maxlength="2200">${esc(c.post_caption || c.caption || '')}</textarea></label>
     <label class="field"><span>Name <small>(also the suggested YouTube title)</small></span><input name="title" maxlength="100" value="${esc(c.title)}"></label>
+    <label class="check"><input type="checkbox" name="brand"${c.brand ? ' checked' : ''}> <span>Show this video's branding on this clip <small class="muted">(logo, name, location, phone: set it with Add branding)</small></span></label>
     <details class="ce-more"><summary>More choices <small class="muted">start and end, shape, look, sound</small></summary>
     <div class="clip-times">
       <label class="field"><span>Starts at <small id="ce-start-f">${fmtSec(c.start)}</small></span>
@@ -452,7 +456,7 @@ function openClipEditor(id) {
   f.onsubmit = async (e) => {
     if (e.submitter?.value !== 'save') return;
     e.preventDefault();
-    const body = { start: Number(f.start.value), end: Number(f.end.value), shape: f.shape.value, framing: f.framing.value, captions: f.captions.value, look: f.look.value, removeText: f.removeText.checked, audioShift: Number(f.audioShift.value) || 0, title: f.title.value,
+    const body = { start: Number(f.start.value), end: Number(f.end.value), shape: f.shape.value, framing: f.framing.value, captions: f.captions.value, look: f.look.value, removeText: f.removeText.checked, audioShift: Number(f.audioShift.value) || 0, title: f.title.value, brand: f.brand.checked,
       capStyle: { size: f.capSize.value, place: f.capPlace.value, color }, capStyleAll: f.capAll.checked };
     if (!timesMoved() && linesTouched) body.lines = lines;
     if (!timesMoved() && backToHeard) body.lines = null;
@@ -915,4 +919,114 @@ async function openPartPicker(jobId, opts = {}) {
   dlg.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => dlg.close()));
   dlg.onclose = () => { v.pause(); v.removeAttribute('src'); v.load(); };
   dlg.showModal();
+}
+
+// ---------- Branding of one video: logo, business name, location and phone on its clips ----------
+const BRAND_CORNERS = { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right' };
+const BRAND_SIZES = { small: 'Small', medium: 'Medium', large: 'Big' };
+async function openBranding(jobId) {
+  const job = clipState.jobs.find((j) => j.id === jobId);
+  if (!job) return;
+  const b = await api(`/clips/${jobId}/branding`);
+  const others = clipState.jobs.filter((j) => j.id !== jobId && j.brand?.set);
+  const dlg = $('#clip-dialog');
+  if (!dlg.open) dlg.showModal();
+  dlg.className = 'clip-wordfix clip-brand-dlg';
+  dlg.onclick = null;
+  dlg.innerHTML = '<div id="clip-brand-body"></div>';
+  const box = $('#clip-brand-body');
+  const seg = (name, opts, on) => `<div class="seg" data-seg="${name}">${Object.entries(opts).map(([k, v]) => `<button type="button" data-v="${k}"${k === on ? ' class="on"' : ''}>${v}</button>`).join('')}</div>`;
+  box.innerHTML = `<form class="brand-form" id="brand-form">
+    <h2>Branding for this video</h2>
+    <p class="muted small">Type the business for <b>${esc(job.name)}</b>. It goes on this video's clips. Each video can have its own.</p>
+    ${others.length ? `<div class="field brand-copy"><span>Same as another video?</span><div class="row"><select id="brand-copy-from"><option value="">Pick a video…</option>${others.map((j) => `<option value="${j.id}">${esc(j.name)}${j.brand.name ? ` (${esc(j.brand.name)})` : ''}</option>`).join('')}</select><button type="button" class="btn ghost" id="brand-copy-go">Copy</button></div></div>` : ''}
+    <div class="brand-grid">
+      <div class="brand-fields">
+        <div class="field"><span>Your logo</span>
+          <div class="brand-logo-row">
+            ${b.logo_url ? `<img class="brand-logo" src="${b.logo_url}" alt="Your logo">` : '<div class="brand-logo empty">No logo</div>'}
+            <label class="btn ghost">${b.hasLogo ? 'Change logo' : 'Pick your logo'}<input type="file" name="logo" accept="image/*" hidden></label>
+            ${b.hasLogo ? '<button type="button" class="linkish" id="brand-logo-del">Remove logo</button>' : ''}
+          </div>
+          <small class="muted">A PNG with a see-through background looks best.</small>
+        </div>
+        <div class="field"><span>Where the logo goes</span>${seg('corner', BRAND_CORNERS, b.corner)}</div>
+        <div class="field"><span>Logo size</span>${seg('size', BRAND_SIZES, b.size)}</div>
+        <label class="field"><span>Business name</span><input name="name" maxlength="60" value="${esc(b.name)}" placeholder="Example: Viral Attraction"></label>
+        <label class="field"><span>Location</span><input name="location" maxlength="80" value="${esc(b.location)}" placeholder="Example: Fuquay-Varina, NC"></label>
+        <label class="field"><span>Phone number</span><input name="phone" maxlength="30" value="${esc(b.phone)}" placeholder="Example: 919-555-0100" inputmode="tel"></label>
+        <div class="field"><span>Where the name and phone go</span>${seg('textPlace', { top: 'Top', bottom: 'Bottom' }, b.textPlace)}</div>
+        <label class="check"><input type="checkbox" name="onNew"${b.onNew ? ' checked' : ''}> <span>Put it on new clips of this video by itself <small class="muted">(like Make my own clip)</small></span></label>
+      </div>
+      <div class="brand-preview" id="brand-preview" aria-hidden="true"><div class="bp-logo"></div><div class="bp-text"></div><small>Preview</small></div>
+    </div>
+    <div class="row brand-actions">
+      <button class="btn primary" value="all">Put it on all ${job.clips.length} clips</button>
+      <button class="btn ghost" value="save">Save only</button>
+      <button class="btn ghost" type="button" id="brand-close">Close</button>
+      <span class="muted" id="brand-msg" aria-live="polite"></span>
+    </div>
+  </form>`;
+  const f = $('#brand-form');
+  const val = { corner: b.corner, size: b.size, textPlace: b.textPlace };
+  let pickedLogo = b.logo_url;
+  const preview = () => {
+    const p = $('#brand-preview');
+    const lg = p.querySelector('.bp-logo');
+    lg.style.backgroundImage = pickedLogo ? `url("${pickedLogo}")` : '';
+    lg.hidden = !pickedLogo;
+    lg.dataset.corner = val.corner;
+    lg.style.width = { small: '14%', medium: '20%', large: '28%' }[val.size];
+    const lines = [f.name.value.trim(), [f.location.value.trim(), f.phone.value.trim()].filter(Boolean).join('  ·  ')].filter(Boolean);
+    const t = p.querySelector('.bp-text');
+    t.innerHTML = lines.map((l, i) => `<span class="${i === 0 && f.name.value.trim() ? 'big' : ''}">${esc(l)}</span>`).join('');
+    t.hidden = !lines.length;
+    t.dataset.place = val.textPlace;
+    t.classList.toggle('below-logo', Boolean(pickedLogo) && val.corner.startsWith(val.textPlace === 'top' ? 'top' : 'bottom'));
+  };
+  f.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-seg] [data-v]');
+    if (!btn) return;
+    const segEl = btn.closest('[data-seg]');
+    segEl.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === btn));
+    val[segEl.dataset.seg] = btn.dataset.v;
+    preview();
+  });
+  f.addEventListener('input', preview);
+  f.logo.addEventListener('change', () => {
+    if (!f.logo.files[0]) return;
+    pickedLogo = URL.createObjectURL(f.logo.files[0]);
+    // Show the picked logo right away in the little box too.
+    f.querySelector('.brand-logo').outerHTML = `<img class="brand-logo" src="${pickedLogo}" alt="Your logo">`;
+    preview();
+  });
+  $('#brand-close').onclick = () => dlg.close();
+  $('#brand-logo-del')?.addEventListener('click', async () => {
+    if (!confirm('Remove the logo from this video\'s branding?')) return;
+    await api(`/clips/${jobId}/branding/logo`, { method: 'DELETE' });
+    openBranding(jobId);
+  });
+  $('#brand-copy-go')?.addEventListener('click', async () => {
+    const from = Number($('#brand-copy-from').value);
+    if (!from) return;
+    try { await api(`/clips/${jobId}/branding/copy`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from }) }); openBranding(jobId); } catch (err) { $('#brand-msg').textContent = err.message; }
+  });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const all = e.submitter?.value === 'all';
+    const data = new FormData();
+    if (f.logo.files[0]) data.append('logo', f.logo.files[0]);
+    for (const k of ['name', 'location', 'phone']) data.append(k, f[k].value);
+    for (const [k, v] of Object.entries(val)) data.append(k, v);
+    data.append('onNew', f.onNew.checked ? 'true' : 'false');
+    if (all) data.append('applyAll', 'true');
+    $('#brand-msg').textContent = all ? 'Saving, then making your clips again…' : 'Saving…';
+    try {
+      const r = await api(`/clips/${jobId}/branding`, { method: 'POST', body: data });
+      dlg.close();
+      banner(all ? `Saved. ${r.remade} clip${r.remade === 1 ? ' is' : 's are'} being made again with the branding. It takes a few minutes.` : 'Branding saved. Tick "Show my branding" in Edit on any clip to put it on.');
+      await loadClipJobs();
+    } catch (err) { $('#brand-msg').textContent = err.message; }
+  });
+  preview();
 }
