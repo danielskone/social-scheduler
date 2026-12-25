@@ -473,7 +473,7 @@ function buildAss(words, style, clipLen, shape = 'tall', opts = {}) {
   const marginV = { top: wide ? 70 : 260, middle: 0, bottom: wide ? 50 : 200 }[cs.place] ?? (wide ? (bold ? 110 : 70) : (bold ? 560 : 300));
   const marginLR = wide ? 160 : 70;
   // Bold: the word being said in the color (yellow unless picked). Clean: all words in the color (white unless picked).
-  const hi = CAP_COLORS[cs.color] || '00E6FF';
+  const hi = CAP_COLORS[cs.color] || opts.brandHi || '00E6FF';
   const base = !bold && CAP_COLORS[cs.color] ? CAP_COLORS[cs.color] : 'FFFFFF';
   const head = `[Script Info]
 ScriptType: v4.00+
@@ -496,7 +496,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if (!g.length) continue;
     g.forEach((w, wi) => {
       const a = wi === 0 ? line.start : w.start;
-      const b = wi + 1 < g.length ? g[wi + 1].start : line.end;
+      let b = wi + 1 < g.length ? g[wi + 1].start : line.end;
+      // Captions stop when the ending card starts.
+      if (opts.until != null) { if (a >= opts.until) return; b = Math.min(b, opts.until); }
       if (b - a < 0.02) return;
       // Bold: every word in capitals, the word being said in color and a little bigger.
       const text = g.map((x, xi) => {
@@ -565,14 +567,14 @@ const smallVideo = (hw) => (hw
 // Sound and picture: the sound follows its own clock in the video (gaps are filled with
 // silence, never squeezed out), so the voice stays on the lips for the whole clip. audioShift
 // moves the sound for videos that came in with it early or late (the clip editor's Sound timing).
-function renderArgs({ source, start, len, filter, file, preview, hw, audioShift = 0, shape = 'tall', logo = null }) {
+function renderArgs({ source, start, len, filter, file, preview, hw, audioShift = 0, shape = 'tall', images = [] }) {
   const shift = Math.max(-2, Math.min(2, Number(audioShift) || 0));
   const from = start + shift;
   const audioIn = shift ? ['-ss', String(Math.max(0, from).toFixed(3)), '-t', String((len + 1).toFixed(2)), '-i', source] : [];
   const a = shift ? '1:a?' : '0:a?';
   const af = ['aresample=async=1:first_pts=0', ...(from < 0 ? [`adelay=${Math.round(-from * 1000)}:all=1`] : []), ...(shift ? [`atrim=0:${len.toFixed(3)}`] : [])].join(',');
-  // The logo picture comes in last (input 1, or 2 when the sound has its own input).
-  const logoIn = logo ? ['-loop', '1', '-t', String((len + 0.5).toFixed(2)), '-i', logo.file] : [];
+  // Branding pictures (logo, QR code) come in last (from input 1, or 2 when the sound has its own input).
+  const logoIn = images.flatMap((f) => ['-loop', '1', '-t', String((len + 0.5).toFixed(2)), '-i', f]);
   return ['-hide_banner', '-y', '-ss', String(start), '-t', String(len.toFixed(2)), '-i', source, ...audioIn, ...logoIn,
     '-filter_complex', withPreview(filter, shape),
     '-map', '[v]', '-map', a, ...fullVideo(hw), '-pix_fmt', 'yuv420p', '-g', '60',
@@ -618,6 +620,11 @@ async function renderClip(job, clip, transcript) {
     }
   }
   const plain = videoFilter(job, clip.framing, posExpr, extra, shape);
+  const brand = clip.brand ? branding.read(job.id) : null;
+  const planAss = `clip-${clip.n}-${tag}-brand.ass`;
+  const plan = brand && branding.isSet(brand) ? branding.overlayPlan(brand, shape, len, {
+    jobId: job.id, firstInput: Math.max(-2, Math.min(2, Number(clip.audio_shift) || 0)) ? 2 : 1, assName: planAss, fontsArg: escFilterPath(fontsDir),
+  }) : null;
   let filter = plain;
   let assFile = null;
   const typed = clip.cap_lines ? (() => { try { return JSON.parse(clip.cap_lines); } catch { return null; } })() : null;
@@ -625,29 +632,20 @@ async function renderClip(job, clip, transcript) {
     const words = typed ? [] : captionWords(transcript.segments, clip.start, clip.end, clip.text_edited ? clip.text : null);
     if (words.length || typed?.length) {
       assFile = `clip-${clip.n}-${tag}.ass`;
-      fs.writeFileSync(path.join(dir, assFile), buildAss(words, clip.captions, len, shape, { ...readCapStyle(clip.cap_style), lines: typed }));
+      fs.writeFileSync(path.join(dir, assFile), buildAss(words, clip.captions, len, shape, { ...readCapStyle(clip.cap_style), lines: typed, brandHi: branding.captionColor(brand), until: plan?.endAt ?? null }));
       filter = filter.replace(/\[v\]$/, `[pre];[pre]ass=filename='${assFile}':fontsdir='${escFilterPath(fontsDir)}'[v]`);
     }
   }
-  // Your branding on top of everything: the name, location and phone band, then the logo.
-  let logo = null, brandAss = null;
-  const brand = clip.brand ? branding.read(job.id) : null;
-  if (brand && branding.isSet(brand)) {
-    const ass = branding.textAss(brand, shape, len);
-    if (ass) {
-      brandAss = `clip-${clip.n}-${tag}-brand.ass`;
-      fs.writeFileSync(path.join(dir, brandAss), ass);
-      filter = filter.replace(/\[v\]$/, `[bt];[bt]ass=filename='${brandAss}':fontsdir='${escFilterPath(fontsDir)}'[v]`);
-    }
-    const box = branding.logoBox(brand, shape);
-    if (box) {
-      logo = { file: branding.logoFile(job.id), len };
-      const idx = Math.max(-2, Math.min(2, Number(clip.audio_shift) || 0)) ? 2 : 1;
-      filter = filter.replace(/\[v\]$/, `[bl];[${idx}:v]scale=${box.w}:${box.h}:flags=lanczos,format=rgba[logo];[bl][logo]overlay=${box.x}:${box.y}:eof_action=repeat,format=yuv420p[v]`);
-    }
+  // Your branding on top of everything: the darkened ending card, the logo (small in its corner,
+  // then big on the ending card), the QR code, and the words (band and ending card).
+  let images = [], brandAss = null;
+  if (plan) {
+    images = plan.inputs;
+    if (plan.ass) fs.writeFileSync(path.join(dir, brandAss = planAss), plan.ass);
+    filter = filter.replace(/\[v\]$/, `[brin];${plan.chain}`);
   }
   const hw = await hasHardwareEncoder();
-  const make = (f, useHw) => run(ffmpegPath(), renderArgs({ source: job.source_file, start: clip.start, len, filter: f, file, preview, hw: useHw, audioShift: clip.audio_shift, shape, logo: f === plain ? null : logo }), { cwd: dir });
+  const make = (f, useHw) => run(ffmpegPath(), renderArgs({ source: job.source_file, start: clip.start, len, filter: f, file, preview, hw: useHw, audioShift: clip.audio_shift, shape, images: f === plain ? [] : images }), { cwd: dir });
   // Try the fast way first; if anything goes wrong, the slower ways that always work.
   const tries = [[filter, hw], ...(hw ? [[filter, false]] : []), ...(assFile ? [[plain, false]] : [])];
   try {
@@ -842,11 +840,16 @@ const upload = multer({
 });
 
 const fileSize = (f) => { try { return fs.statSync(f).size; } catch { return null; } };
+// The text a clip is posted with; with branding on, the phone and website are added at the end.
+function postText(c) {
+  const t = c.post_caption != null ? c.post_caption : (firstSentence(c.text, 300) || c.title || '');
+  return c.brand ? branding.withContact(t, branding.read(c.job_id)) : t;
+}
 function clipOut(c) {
   const base = `/clipfile/${c.job_id}/`;
   return {
     id: c.id, job_id: c.job_id, n: c.n, start: c.start, end: c.end, length: +(c.end - c.start).toFixed(1),
-    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption != null ? c.post_caption : (firstSentence(c.text, 300) || c.title || ''), post_caption: c.post_caption || '', post_caption_set: c.post_caption != null, brand: Boolean(c.brand), cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
+    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: postText(c), post_caption: c.post_caption || '', post_caption_set: c.post_caption != null, brand: Boolean(c.brand), cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
     framing: c.framing, shape: c.shape || 'tall', captions: c.captions, look: c.look || 'off', remove_text: Boolean(c.remove_text), audio_shift: c.audio_shift || 0, status: c.status, error: c.error, scheduled_at: c.scheduled_at || null,
     url: c.file ? base + c.file : null, poster_url: c.poster ? base + c.poster : null,
     preview_url: c.preview ? base + c.preview : (c.file ? base + c.file : null),
@@ -933,7 +936,7 @@ router.post('/link', async (req, res) => {
 // "Fix words": the wrong words become the right ones in this video's transcript, every clip's
 // words and name (each changed clip is made again), and posts in Viral Post not yet sent.
 // ---- Branding of one video: logo, business name, location and phone on its clips ----
-const brandOut = (jobId) => { const s = branding.read(jobId); return { ...s, logo_url: s.hasLogo ? `/api/clips/${jobId}/branding/logo?v=${encodeURIComponent(s.updatedAt || '')}` : null, set: branding.isSet(s) }; };
+const brandOut = (jobId) => { const s = branding.read(jobId); return { ...s, logo_url: s.hasLogo ? `/api/clips/${jobId}/branding/logo?v=${encodeURIComponent(s.updatedAt || '')}` : null, qr_url: s.hasQr ? `/api/clips/${jobId}/branding/qr?v=${encodeURIComponent(s.updatedAt || '')}` : null, set: branding.isSet(s) }; };
 const logoUpload = multer({ storage: multer.diskStorage({ destination: os.tmpdir() }), limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype) || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.originalname)) });
 const needJob = (req, res, next) => { const j = getJob(req.params.id); if (!j) return res.status(404).json({ error: 'Not found' }); req.job = j; next(); };
@@ -962,18 +965,43 @@ router.post('/:id/branding', needJob, (req, res, next) => logoUpload.single('log
       return res.status(400).json({ error: 'Could not read that logo. Try a PNG or JPG picture.' });
     } finally { fs.rmSync(out, { force: true }); fs.rmSync(req.file.path, { force: true }); }
   }
-  branding.save(jobId, req.body || {}, logo);
+  await branding.save(jobId, req.body || {}, logo);
   // "Save and put it on all clips of this video"
   const remade = req.body?.applyAll === 'true' || req.body?.applyAll === true ? brandAll(jobId) : 0;
   res.json({ ...brandOut(jobId), remade, job: jobOut(getJob(jobId)) });
 });
-router.post('/:id/branding/copy', needJob, (req, res) => {
+router.post('/:id/branding/copy', needJob, async (req, res) => {
   const from = getJob(req.body?.from);
   if (!from || from.id === req.job.id) return res.status(400).json({ error: 'Pick another video.' });
-  branding.copy(from.id, req.job.id);
+  await branding.copy(from.id, req.job.id);
   res.json(brandOut(req.job.id));
 });
-router.delete('/:id/branding/logo', needJob, (req, res) => { branding.removeLogo(req.job.id); res.json(brandOut(req.job.id)); });
+router.delete('/:id/branding/logo', needJob, async (req, res) => { await branding.removeLogo(req.job.id); res.json(brandOut(req.job.id)); });
+// The QR code picture of this video (shown in the branding window).
+router.get('/:id/branding/qr', needJob, (req, res) => {
+  const f = branding.qrFile(req.job.id);
+  if (!fs.existsSync(f)) return res.status(404).end();
+  res.set('Cache-Control', 'no-cache').sendFile(f);
+});
+// Saved businesses: save this video's branding as one, or use one on this video.
+const kitsOut = () => branding.listKits().map((k) => ({ id: k.id, name: k.name, hasLogo: k.hasLogo, phone: k.data.phone || '', website: k.data.website || '' }));
+router.get('/brands', (req, res) => res.json(kitsOut()));
+router.get('/brands/:kit/logo', (req, res) => {
+  const f = branding.kitLogo(req.params.kit);
+  if (!fs.existsSync(f)) return res.status(404).end();
+  res.set('Cache-Control', 'no-cache').sendFile(f);
+});
+router.delete('/brands/:kit', (req, res) => { branding.deleteKit(Number(req.params.kit)); res.json(kitsOut()); });
+router.post('/:id/branding/save-business', needJob, (req, res) => {
+  if (!branding.isSet(branding.read(req.job.id))) return res.status(400).json({ error: 'Type the business name or add a logo first.' });
+  const kit = branding.saveKit(req.job.id);
+  res.json({ kit: { id: kit.id, name: kit.name }, kits: kitsOut() });
+});
+router.post('/:id/branding/use-business', needJob, async (req, res) => {
+  const s = await branding.useKit(req.body?.kit, req.job.id);
+  if (!s) return res.status(404).json({ error: 'That business is not saved any more.' });
+  res.json(brandOut(req.job.id));
+});
 
 // Width and height of a PNG, from its header.
 async function pngSize(file) {

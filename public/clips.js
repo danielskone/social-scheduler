@@ -927,7 +927,7 @@ const BRAND_SIZES = { small: 'Small', medium: 'Medium', large: 'Big' };
 async function openBranding(jobId) {
   const job = clipState.jobs.find((j) => j.id === jobId);
   if (!job) return;
-  const b = await api(`/clips/${jobId}/branding`);
+  const [b, kits] = await Promise.all([api(`/clips/${jobId}/branding`), api('/clips/brands').catch(() => [])]);
   const others = clipState.jobs.filter((j) => j.id !== jobId && j.brand?.set);
   const dlg = $('#clip-dialog');
   if (!dlg.open) dlg.showModal();
@@ -939,6 +939,7 @@ async function openBranding(jobId) {
   box.innerHTML = `<form class="brand-form" id="brand-form">
     <h2>Branding for this video</h2>
     <p class="muted small">Type the business for <b>${esc(job.name)}</b>. It goes on this video's clips. Each video can have its own.</p>
+    ${kits.length ? `<div class="field brand-copy"><span>Pick a saved business</span><div class="row"><select id="brand-kit">${'<option value="">Pick a business…</option>'}${kits.map((k) => `<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select><button type="button" class="btn ghost" id="brand-kit-go">Use it</button><button type="button" class="linkish" id="brand-kit-del">Forget it</button></div></div>` : ''}
     ${others.length ? `<div class="field brand-copy"><span>Same as another video?</span><div class="row"><select id="brand-copy-from"><option value="">Pick a video…</option>${others.map((j) => `<option value="${j.id}">${esc(j.name)}${j.brand.name ? ` (${esc(j.brand.name)})` : ''}</option>`).join('')}</select><button type="button" class="btn ghost" id="brand-copy-go">Copy</button></div></div>` : ''}
     <div class="brand-grid">
       <div class="brand-fields">
@@ -956,13 +957,31 @@ async function openBranding(jobId) {
         <label class="field"><span>Location</span><input name="location" maxlength="80" value="${esc(b.location)}" placeholder="Example: Fuquay-Varina, NC"></label>
         <label class="field"><span>Phone number</span><input name="phone" maxlength="30" value="${esc(b.phone)}" placeholder="Example: 919-555-0100" inputmode="tel"></label>
         <div class="field"><span>Where the name and phone go</span>${seg('textPlace', { top: 'Top', bottom: 'Bottom' }, b.textPlace)}</div>
+        <label class="field"><span>Website</span><input name="website" maxlength="120" value="${esc(b.website)}" placeholder="Example: fuquayvarinachristmasparade.org" inputmode="url" autocapitalize="off"></label>
+        <div class="field"><span>Brand color</span>
+          <div class="brand-color-row"><input type="color" name="color" value="${esc(b.color || '#ffe600')}" aria-label="Brand color">
+          <label class="check"><input type="checkbox" name="capColor"${b.capColor ? ' checked' : ''}> <span>Captions in this color</span></label></div>
+        </div>
+        <h3 class="brand-sub">Ending card <small class="muted">(the last 3 seconds)</small></h3>
+        <label class="check"><input type="checkbox" name="endCard"${b.endCard ? ' checked' : ''}> <span>Show an ending card with the logo big, your words and phone</span></label>
+        <label class="field"><span>Words on the ending card</span><input name="cta" maxlength="40" value="${esc(b.cta)}" list="brand-cta-list" placeholder="Example: Call now">
+          <datalist id="brand-cta-list">${['Call now', 'Visit our website', 'Book today', 'Shop now', 'Donate today', 'Register now', 'Become a sponsor'].map((x) => `<option value="${x}">`).join('')}</datalist></label>
+        <label class="check"><input type="checkbox" name="qr"${b.qr ? ' checked' : ''}> <span>QR code on the ending card <small class="muted">(people scan it with their phone camera to open your website)</small></span></label>
+        <h3 class="brand-sub">Post text</h3>
+        <label class="check"><input type="checkbox" name="addToPost"${b.addToPost ? ' checked' : ''}> <span>Add the phone and website at the end of the post text <small class="muted">(people can tap them there)</small></span></label>
         <label class="check"><input type="checkbox" name="onNew"${b.onNew ? ' checked' : ''}> <span>Put it on new clips of this video by itself <small class="muted">(like Make my own clip)</small></span></label>
       </div>
-      <div class="brand-preview" id="brand-preview" aria-hidden="true"><div class="bp-logo"></div><div class="bp-text"></div><small>Preview</small></div>
+      <div class="brand-preview-wrap">
+        <div class="seg brand-view" id="brand-view"><button type="button" data-view="clip" class="on">Clip</button><button type="button" data-view="end">Ending card</button></div>
+        <div class="brand-preview" id="brand-preview" aria-hidden="true"><div class="bp-logo"></div><div class="bp-text"></div>
+          <div class="bp-end" hidden><img class="bp-end-logo" alt=""><b class="bp-cta"></b><span class="bp-phone"></span><span class="bp-site"></span><div class="bp-qr"></div></div>
+          <small>Preview</small></div>
+      </div>
     </div>
     <div class="row brand-actions">
       <button class="btn primary" value="all">Put it on all ${job.clips.length} clips</button>
       <button class="btn ghost" value="save">Save only</button>
+      <button class="btn ghost" value="kit" title="Keep this business to pick it for other videos">Save as a business</button>
       <button class="btn ghost" type="button" id="brand-close">Close</button>
       <span class="muted" id="brand-msg" aria-live="polite"></span>
     </div>
@@ -970,8 +989,26 @@ async function openBranding(jobId) {
   const f = $('#brand-form');
   const val = { corner: b.corner, size: b.size, textPlace: b.textPlace };
   let pickedLogo = b.logo_url;
+  let view = 'clip';
+  const siteText = (w) => w.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
   const preview = () => {
     const p = $('#brand-preview');
+    // The ending card
+    const end = p.querySelector('.bp-end');
+    const showEnd = view === 'end' && f.endCard.checked;
+    end.hidden = !showEnd;
+    p.classList.toggle('on-end', showEnd);
+    const el = end.querySelector('.bp-end-logo');
+    el.hidden = !pickedLogo; if (pickedLogo) el.src = pickedLogo;
+    end.querySelector('.bp-cta').textContent = f.cta.value.trim();
+    end.querySelector('.bp-cta').style.color = f.color.value;
+    end.querySelector('.bp-phone').textContent = f.phone.value.trim();
+    end.querySelector('.bp-site').textContent = siteText(f.website.value.trim());
+    const qr = end.querySelector('.bp-qr');
+    qr.hidden = !(f.qr.checked && f.website.value.trim());
+    qr.innerHTML = b.qr_url && f.website.value.trim() === b.website ? `<img src="${b.qr_url}" alt="">` : '<span>QR code</span>';
+    $('#brand-view').hidden = !f.endCard.checked;
+    if (!f.endCard.checked) view = 'clip';
     const lg = p.querySelector('.bp-logo');
     lg.style.backgroundImage = pickedLogo ? `url("${pickedLogo}")` : '';
     lg.hidden = !pickedLogo;
@@ -984,6 +1021,20 @@ async function openBranding(jobId) {
     t.dataset.place = val.textPlace;
     t.classList.toggle('below-logo', Boolean(pickedLogo) && val.corner.startsWith(val.textPlace === 'top' ? 'top' : 'bottom'));
   };
+  $('#brand-view').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-view]');
+    if (!btn) return;
+    view = btn.dataset.view;
+    $('#brand-view').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === btn));
+    preview();
+  });
+  // Typing in the ending card boxes shows the ending card.
+  f.addEventListener('focusin', (e) => {
+    const name = e.target.name;
+    const next = ['cta', 'qr', 'endCard', 'website'].includes(name) ? 'end' : ['corner', 'size', 'name', 'location', 'textPlace'].includes(name) ? 'clip' : null;
+    if (next && next !== view && f.endCard.checked) $(`#brand-view [data-view="${next}"]`).click();
+  });
+  f.addEventListener('change', preview);
   f.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-seg] [data-v]');
     if (!btn) return;
@@ -1006,6 +1057,18 @@ async function openBranding(jobId) {
     await api(`/clips/${jobId}/branding/logo`, { method: 'DELETE' });
     openBranding(jobId);
   });
+  $('#brand-kit-go')?.addEventListener('click', async () => {
+    const kit = Number($('#brand-kit').value);
+    if (!kit) return;
+    try { await api(`/clips/${jobId}/branding/use-business`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kit }) }); openBranding(jobId); } catch (err) { $('#brand-msg').textContent = err.message; }
+  });
+  $('#brand-kit-del')?.addEventListener('click', async () => {
+    const kit = Number($('#brand-kit').value);
+    if (!kit) { $('#brand-msg').textContent = 'Pick the business to forget first.'; return; }
+    if (!confirm('Forget this saved business? Videos that already use it keep their branding.')) return;
+    await api(`/clips/brands/${kit}`, { method: 'DELETE' });
+    openBranding(jobId);
+  });
   $('#brand-copy-go')?.addEventListener('click', async () => {
     const from = Number($('#brand-copy-from').value);
     if (!from) return;
@@ -1014,11 +1077,22 @@ async function openBranding(jobId) {
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const all = e.submitter?.value === 'all';
+    const kit = e.submitter?.value === 'kit';
     const data = new FormData();
     if (f.logo.files[0]) data.append('logo', f.logo.files[0]);
-    for (const k of ['name', 'location', 'phone']) data.append(k, f[k].value);
+    for (const k of ['name', 'location', 'phone', 'website', 'cta', 'color']) data.append(k, f[k].value);
     for (const [k, v] of Object.entries(val)) data.append(k, v);
-    data.append('onNew', f.onNew.checked ? 'true' : 'false');
+    for (const k of ['onNew', 'endCard', 'qr', 'addToPost', 'capColor']) data.append(k, f[k].checked ? 'true' : 'false');
+    if (kit) {
+      $('#brand-msg').textContent = 'Saving the business…';
+      try {
+        await api(`/clips/${jobId}/branding`, { method: 'POST', body: data });
+        const r = await api(`/clips/${jobId}/branding/save-business`, { method: 'POST' });
+        await openBranding(jobId);
+        $('#brand-msg').textContent = `Saved "${r.kit.name}". Pick it on any video under "Pick a saved business".`;
+      } catch (err) { $('#brand-msg').textContent = err.message; }
+      return;
+    }
     if (all) data.append('applyAll', 'true');
     $('#brand-msg').textContent = all ? 'Saving, then making your clips again…' : 'Saving…';
     try {
