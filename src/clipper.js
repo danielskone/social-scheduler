@@ -21,6 +21,7 @@ const { facePath } = require('./facetrack');
 const db = require('./db');
 const linkimport = require('./linkimport');
 const wordfix = require('./wordfix');
+const branding = require('./branding');
 
 const clipsDir = path.join(config.dataDir, 'clips');
 const modelDir = path.join(config.dataDir, 'models');
@@ -91,7 +92,11 @@ const LOOK_CHOICES = ['off', 'light', 'hollywood'];
   if (!cols.includes('cap_lines')) db.exec('ALTER TABLE clips ADD COLUMN cap_lines TEXT');
   if (!cols.includes('cap_style')) db.exec('ALTER TABLE clips ADD COLUMN cap_style TEXT');
   if (!cols.includes('post_caption')) db.exec('ALTER TABLE clips ADD COLUMN post_caption TEXT');
+  // Your branding (logo, name, location, phone) on this clip: see branding.js.
+  if (!cols.includes('brand')) db.exec('ALTER TABLE clips ADD COLUMN brand INTEGER NOT NULL DEFAULT 0');
 }
+// New clips of a video get its branding when it is set up and "Put it on new clips" is ticked.
+const brandNew = (jobId) => { const b = branding.read(jobId); return b.onNew && branding.isSet(b) ? 1 : 0; };
 
 // Saved transcripts, with music-note junk ("<0xAB>") taken out (also fixes videos done before).
 function readTranscript(json) {
@@ -560,13 +565,15 @@ const smallVideo = (hw) => (hw
 // Sound and picture: the sound follows its own clock in the video (gaps are filled with
 // silence, never squeezed out), so the voice stays on the lips for the whole clip. audioShift
 // moves the sound for videos that came in with it early or late (the clip editor's Sound timing).
-function renderArgs({ source, start, len, filter, file, preview, hw, audioShift = 0, shape = 'tall' }) {
+function renderArgs({ source, start, len, filter, file, preview, hw, audioShift = 0, shape = 'tall', logo = null }) {
   const shift = Math.max(-2, Math.min(2, Number(audioShift) || 0));
   const from = start + shift;
   const audioIn = shift ? ['-ss', String(Math.max(0, from).toFixed(3)), '-t', String((len + 1).toFixed(2)), '-i', source] : [];
   const a = shift ? '1:a?' : '0:a?';
   const af = ['aresample=async=1:first_pts=0', ...(from < 0 ? [`adelay=${Math.round(-from * 1000)}:all=1`] : []), ...(shift ? [`atrim=0:${len.toFixed(3)}`] : [])].join(',');
-  return ['-hide_banner', '-y', '-ss', String(start), '-t', String(len.toFixed(2)), '-i', source, ...audioIn,
+  // The logo picture comes in last (input 1, or 2 when the sound has its own input).
+  const logoIn = logo ? ['-loop', '1', '-t', String((len + 0.5).toFixed(2)), '-i', logo.file] : [];
+  return ['-hide_banner', '-y', '-ss', String(start), '-t', String(len.toFixed(2)), '-i', source, ...audioIn, ...logoIn,
     '-filter_complex', withPreview(filter, shape),
     '-map', '[v]', '-map', a, ...fullVideo(hw), '-pix_fmt', 'yuv420p', '-g', '60',
     '-af', af, '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2', '-movflags', '+faststart', file,
@@ -622,8 +629,25 @@ async function renderClip(job, clip, transcript) {
       filter = filter.replace(/\[v\]$/, `[pre];[pre]ass=filename='${assFile}':fontsdir='${escFilterPath(fontsDir)}'[v]`);
     }
   }
+  // Your branding on top of everything: the name, location and phone band, then the logo.
+  let logo = null, brandAss = null;
+  const brand = clip.brand ? branding.read(job.id) : null;
+  if (brand && branding.isSet(brand)) {
+    const ass = branding.textAss(brand, shape, len);
+    if (ass) {
+      brandAss = `clip-${clip.n}-${tag}-brand.ass`;
+      fs.writeFileSync(path.join(dir, brandAss), ass);
+      filter = filter.replace(/\[v\]$/, `[bt];[bt]ass=filename='${brandAss}':fontsdir='${escFilterPath(fontsDir)}'[v]`);
+    }
+    const box = branding.logoBox(brand, shape);
+    if (box) {
+      logo = { file: branding.logoFile(job.id), len };
+      const idx = Math.max(-2, Math.min(2, Number(clip.audio_shift) || 0)) ? 2 : 1;
+      filter = filter.replace(/\[v\]$/, `[bl];[${idx}:v]scale=${box.w}:${box.h}:flags=lanczos,format=rgba[logo];[bl][logo]overlay=${box.x}:${box.y}:eof_action=repeat,format=yuv420p[v]`);
+    }
+  }
   const hw = await hasHardwareEncoder();
-  const make = (f, useHw) => run(ffmpegPath(), renderArgs({ source: job.source_file, start: clip.start, len, filter: f, file, preview, hw: useHw, audioShift: clip.audio_shift, shape }), { cwd: dir });
+  const make = (f, useHw) => run(ffmpegPath(), renderArgs({ source: job.source_file, start: clip.start, len, filter: f, file, preview, hw: useHw, audioShift: clip.audio_shift, shape, logo: f === plain ? null : logo }), { cwd: dir });
   // Try the fast way first; if anything goes wrong, the slower ways that always work.
   const tries = [[filter, hw], ...(hw ? [[filter, false]] : []), ...(assFile ? [[plain, false]] : [])];
   try {
@@ -639,6 +663,7 @@ async function renderClip(job, clip, transcript) {
     }
   } finally {
     if (assFile) fs.rmSync(path.join(dir, assFile), { force: true });
+    if (brandAss) fs.rmSync(path.join(dir, brandAss), { force: true });
   }
   await run(ffmpegPath(), ['-hide_banner', '-y', '-ss', String(Math.min(1, len / 3)), '-i', file, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', poster], { cwd: dir }).catch(() => {});
   return {
@@ -720,6 +745,7 @@ async function processJob(job) {
       VALUES (@job_id, @n, @start, @end, @score, @reason, @title, @text, @framing, @captions, @look, @remove_text, @shape)`);
     db.transaction(() => picks.forEach((p, i) => ins.run({ ...p, job_id: job.id, n: i + 1, framing: settings.framing || 'face', captions: settings.captions || 'bold',
       look: LOOK_CHOICES.includes(settings.look) ? settings.look : 'off', remove_text: settings.removeText ? 1 : 0, shape: SHAPES.includes(settings.shape) ? settings.shape : 'tall' })))();
+    db.prepare('UPDATE clips SET brand=? WHERE job_id=?').run(brandNew(job.id), job.id);
   }
   setJob(job.id, { status: 'ready', step: null, progress: 100 });
 }
@@ -820,7 +846,7 @@ function clipOut(c) {
   const base = `/clipfile/${c.job_id}/`;
   return {
     id: c.id, job_id: c.job_id, n: c.n, start: c.start, end: c.end, length: +(c.end - c.start).toFixed(1),
-    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption != null ? c.post_caption : (firstSentence(c.text, 300) || c.title || ''), post_caption: c.post_caption || '', post_caption_set: c.post_caption != null, cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
+    score: c.score, mine: c.reason === MINE, reason: c.reason, title: c.title, caption: c.post_caption != null ? c.post_caption : (firstSentence(c.text, 300) || c.title || ''), post_caption: c.post_caption || '', post_caption_set: c.post_caption != null, brand: Boolean(c.brand), cap_style: readCapStyle(c.cap_style), lines_edited: Boolean(c.cap_lines), text: c.text, text_edited: Boolean(c.text_edited),
     framing: c.framing, shape: c.shape || 'tall', captions: c.captions, look: c.look || 'off', remove_text: Boolean(c.remove_text), audio_shift: c.audio_shift || 0, status: c.status, error: c.error, scheduled_at: c.scheduled_at || null,
     url: c.file ? base + c.file : null, poster_url: c.poster ? base + c.poster : null,
     preview_url: c.preview ? base + c.preview : (c.file ? base + c.file : null),
@@ -831,6 +857,7 @@ function clipOut(c) {
 function jobOut(j) {
   return {
     id: j.id, name: j.name, duration: j.duration, width: j.width, height: j.height,
+    brand: (() => { const b = branding.read(j.id); return { set: branding.isSet(b), name: b.name || '' }; })(),
     settings: JSON.parse(j.settings || '{}'), status: j.status, step: j.step, progress: j.progress, error: j.error, note: j.note, created_at: j.created_at,
     // The whole video, for picking your own part with the scrub bar.
     source_url: j.source_file && fs.existsSync(j.source_file) ? `/clipfile/${j.id}/${path.basename(j.source_file)}` : null,
@@ -905,6 +932,60 @@ router.post('/link', async (req, res) => {
 
 // "Fix words": the wrong words become the right ones in this video's transcript, every clip's
 // words and name (each changed clip is made again), and posts in Viral Post not yet sent.
+// ---- Branding of one video: logo, business name, location and phone on its clips ----
+const brandOut = (jobId) => { const s = branding.read(jobId); return { ...s, logo_url: s.hasLogo ? `/api/clips/${jobId}/branding/logo?v=${encodeURIComponent(s.updatedAt || '')}` : null, set: branding.isSet(s) }; };
+const logoUpload = multer({ storage: multer.diskStorage({ destination: os.tmpdir() }), limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype) || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.originalname)) });
+const needJob = (req, res, next) => { const j = getJob(req.params.id); if (!j) return res.status(404).json({ error: 'Not found' }); req.job = j; next(); };
+// Clips of this video take the branding and are made again.
+const brandAll = (jobId) => { const n = db.prepare(`UPDATE clips SET brand=1, status=CASE WHEN status='rendering' THEN status ELSE 'pending' END, error=NULL WHERE job_id=?`).run(jobId).changes; work(); return n; };
+router.get('/:id/branding', needJob, (req, res) => res.json(brandOut(req.job.id)));
+router.get('/:id/branding/logo', needJob, (req, res) => {
+  const f = branding.logoFile(req.job.id);
+  if (!fs.existsSync(f)) return res.status(404).end();
+  res.set('Cache-Control', 'no-cache').sendFile(f);
+});
+router.post('/:id/branding', needJob, (req, res, next) => logoUpload.single('logo')(req, res, (err) => (err ? res.status(400).json({ error: 'That logo file is too big or not a picture. Use a PNG or JPG under 15 MB.' }) : next())), async (req, res) => {
+  const jobId = req.job.id;
+  let logo = null;
+  if (req.file) {
+    // Any picture becomes a PNG of at most 800 pixels (a see-through background stays see-through).
+    const out = path.join(os.tmpdir(), `logo-${crypto.randomBytes(4).toString('hex')}.png`);
+    try {
+      await run(ffmpegPath(), ['-hide_banner', '-y', '-i', req.file.path, '-frames:v', '1', '-vf', "scale='min(800,iw)':'min(800,ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=rgba", out]);
+      const size = await pngSize(out);
+      if (!size) throw new Error('size');
+      fs.mkdirSync(path.dirname(branding.logoFile(jobId)), { recursive: true });
+      fs.copyFileSync(out, branding.logoFile(jobId));
+      logo = { logoW: size.w, logoH: size.h };
+    } catch {
+      return res.status(400).json({ error: 'Could not read that logo. Try a PNG or JPG picture.' });
+    } finally { fs.rmSync(out, { force: true }); fs.rmSync(req.file.path, { force: true }); }
+  }
+  branding.save(jobId, req.body || {}, logo);
+  // "Save and put it on all clips of this video"
+  const remade = req.body?.applyAll === 'true' || req.body?.applyAll === true ? brandAll(jobId) : 0;
+  res.json({ ...brandOut(jobId), remade, job: jobOut(getJob(jobId)) });
+});
+router.post('/:id/branding/copy', needJob, (req, res) => {
+  const from = getJob(req.body?.from);
+  if (!from || from.id === req.job.id) return res.status(400).json({ error: 'Pick another video.' });
+  branding.copy(from.id, req.job.id);
+  res.json(brandOut(req.job.id));
+});
+router.delete('/:id/branding/logo', needJob, (req, res) => { branding.removeLogo(req.job.id); res.json(brandOut(req.job.id)); });
+
+// Width and height of a PNG, from its header.
+async function pngSize(file) {
+  try {
+    const fd = await fs.promises.open(file, 'r');
+    const buf = Buffer.alloc(24);
+    await fd.read(buf, 0, 24, 0); await fd.close();
+    if (buf.toString('ascii', 12, 16) !== 'IHDR') return null;
+    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  } catch { return null; }
+}
+
 router.get('/word-fixes', (req, res) => res.json(wordfix.list()));
 router.delete('/word-fixes/:id', (req, res) => { wordfix.forget(Number(req.params.id)); res.json(wordfix.list()); });
 // "Same post text and name for all clips": one post text and one name go on every clip of
@@ -1102,6 +1183,7 @@ router.post('/:id/clip', (req, res) => {
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(j.id, n, start, end, null, MINE, title, text,
     FRAMINGS.includes(settings.framing) ? settings.framing : 'face', CAPTIONS.includes(settings.captions) ? settings.captions : 'bold',
     LOOK_CHOICES.includes(settings.look) ? settings.look : 'off', settings.removeText ? 1 : 0, SHAPES.includes(req.body?.shape) ? req.body.shape : SHAPES.includes(settings.shape) ? settings.shape : 'tall');
+  db.prepare('UPDATE clips SET brand=? WHERE id=?').run(brandNew(j.id), id);
   work();
   res.status(201).json(clipOut(db.prepare('SELECT * FROM clips WHERE id=?').get(id)));
 });
@@ -1144,6 +1226,7 @@ router.patch('/clip/:id', (req, res) => {
   }
   // An empty box means no post text at all (not the sentence it heard).
   if (typeof b.postCaption === 'string') db.prepare('UPDATE clips SET post_caption=? WHERE id=?').run(b.postCaption.trim().slice(0, 2200), c.id);
+  if (b.brand !== undefined) db.prepare('UPDATE clips SET brand=? WHERE id=?').run(b.brand ? 1 : 0, c.id);
   if (b.audioShift !== undefined) db.prepare('UPDATE clips SET audio_shift=? WHERE id=?').run(Math.max(-2, Math.min(2, Math.round((Number(b.audioShift) || 0) * 100) / 100)), c.id);
   db.prepare(`UPDATE clips SET start=?, end=?, text=?, text_edited=?, framing=?, captions=?, look=?, remove_text=?, title=? WHERE id=?`).run(
     start, end, text, edited,
@@ -1157,7 +1240,7 @@ router.patch('/clip/:id', (req, res) => {
   // Made again only when something you'd see or hear changed. A new name or post text alone
   // is saved right away, with no waiting. (An empty request = the Remake button.)
   const after = db.prepare('SELECT * FROM clips WHERE id=?').get(c.id);
-  const VISUAL = ['start', 'end', 'text', 'text_edited', 'framing', 'captions', 'look', 'remove_text', 'shape', 'audio_shift', 'cap_lines', 'cap_style'];
+  const VISUAL = ['start', 'end', 'text', 'text_edited', 'framing', 'captions', 'look', 'remove_text', 'shape', 'audio_shift', 'cap_lines', 'cap_style', 'brand'];
   const remake = !Object.keys(b).length || b.remake === true || after.status === 'failed' || VISUAL.some((k) => after[k] !== c[k]);
   if (remake) db.prepare(`UPDATE clips SET status='pending', error=NULL WHERE id=?`).run(c.id);
   work();
