@@ -660,6 +660,49 @@ api.get('/posts/times', (req, res) => {
   res.json(db.prepare('SELECT scheduled_at FROM posts WHERE scheduled_at >= ? AND scheduled_at < ? ORDER BY scheduled_at').all(from, to).map((r) => r.scheduled_at));
 });
 
+// "Needs attention": every post of the last 30 days that did not go out to an account, with the
+// reason in plain words and what to do. Grouped by reason so one fix covers many posts.
+function errorHelp(platform, error) {
+  const e = String(error || '').toLowerCase();
+  const name = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' }[platform] || platform;
+  if (/session|token|expired|oauth|re-?connect|190\b|invalid_grant|unauthori[sz]ed|access_token/.test(e)) return { key: 'login', why: `${name} signed this account out.`, fix: `Open Accounts and tap Reconnect on this account. Then tap Try all again.` };
+  if (/quota|uploadlimit|too many|rate|spam|limit reached|come back later|spam_risk|reached the limit/.test(e)) return { key: 'limit', why: `${name} said too many posts for now.`, fix: platform === 'youtube' ? 'YouTube allows about 6 uploads a day for now. Try again tomorrow, or spread these posts out.' : platform === 'tiktok' ? 'TikTok allows only a few posts a day until its review is approved. Try again tomorrow.' : 'Wait a few hours, then tap Try all again.' };
+  if (/permission|\(#10\)|\(#200\)|scope|not authorized|does not have|requires/.test(e)) return { key: 'perm', why: `${name} has not given Viral Post permission for this.`, fix: 'Open Accounts and tap Reconnect, and say yes to every permission it asks for.' };
+  if (/aspect|ratio|resolution|duration|too long|too short|format|codec|unsupported|media|2207|video|image|photo|file/.test(e) && !/not found|missing|enoent/.test(e)) return { key: 'media', why: `${name} did not accept the photo or video.`, fix: 'Open the post, tick Fit each app if you see it, or use a different file. Then tap Try again.' };
+  if (/enoent|not found|missing|no such file|404/.test(e)) return { key: 'file', why: 'The photo or video file is missing.', fix: 'Open the post and add the file again, or delete the post.' };
+  if (/restarted|timeout|timed out|econn|network|fetch failed|socket|503|502|500|unknown error|temporar/.test(e)) return { key: 'net', why: 'The internet or the app had a hiccup while posting.', fix: 'Tap Try all again. Check first that it did not post already.' };
+  return { key: 'other', why: `${name} said no.`, fix: 'Read the message under it. Tap Try again, or send me a picture of it.' };
+}
+api.get('/posts/failed', (req, res) => {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const rows = db.prepare(`SELECT t.id AS target_id, t.post_id, t.error, p.scheduled_at, p.caption, p.title, p.media_file, p.media_source_url, p.media_type, a.platform, a.name AS account_name
+    FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN accounts a ON a.id=t.account_id
+    WHERE t.status='failed' AND p.scheduled_at >= ? ORDER BY p.scheduled_at`).all(since);
+  const groups = new Map();
+  for (const r of rows) {
+    const h = errorHelp(r.platform, r.error);
+    const k = `${h.key}|${r.platform}|${h.why}`;
+    if (!groups.has(k)) groups.set(k, { ...h, platform: r.platform, items: [] });
+    groups.get(k).items.push({ ...r, ...mediaUrls(r) });
+  }
+  res.json({ count: new Set(rows.map((r) => r.post_id)).size, targets: rows.length, groups: [...groups.values()].sort((a, b) => b.items.length - a.items.length) });
+});
+// "Try all again": these failed accounts go back in line, now. Body: { postIds } or nothing for all.
+api.post('/posts/retry-failed', (req, res) => {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const want = Array.isArray(req.body?.postIds) ? new Set(req.body.postIds.map(Number)) : null;
+  const ids = db.prepare(`SELECT DISTINCT t.post_id FROM post_targets t JOIN posts p ON p.id=t.post_id WHERE t.status='failed' AND p.scheduled_at >= ?`).all(since)
+    .map((r) => r.post_id).filter((id) => !want || want.has(id));
+  const now = Date.now();
+  db.transaction(() => ids.forEach((id, i) => {
+    db.prepare(`UPDATE post_targets SET status='scheduled', error=NULL, attempts=0, retry_at=NULL WHERE post_id=? AND status='failed'`).run(id);
+    // A minute apart, so the apps don't see a burst of posts.
+    db.prepare(`UPDATE posts SET scheduled_at=? WHERE id=?`).run(new Date(now + i * 60000).toISOString(), id);
+  }))();
+  scheduler.publishDue().catch(() => {});
+  res.json({ retried: ids.length });
+});
+
 api.get('/posts/:id', (req, res) => {
   const post = loadPost(req.params.id);
   post ? res.json(post) : res.status(404).json({ error: 'Not found' });

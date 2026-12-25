@@ -266,8 +266,11 @@ async function renderOverview() {
     <div class="ov-card"><span class="ov-label">Posted · last 30 days</span><b class="ov-num ok">${posted}</b><span class="muted small">Published everywhere</span></div>
     <button class="ov-card ${failed.length ? 'bad' : ''}" id="ov-failed" ${failed.length ? `data-id="${failed[0].id}"` : 'disabled'}>
       <span class="ov-label">Needs attention</span><b class="ov-num ${failed.length ? 'bad' : ''}">${failed.length}</b>
-      <span class="muted small">${failed.length ? 'Tap to see the first one' : 'All good ✓'}</span></button>`;
-  $('#cal-overview').onclick = (e) => { const c = e.target.closest('[data-id]'); if (c) openPost(c.dataset.id); };
+      <span class="muted small">${failed.length ? 'Tap to see why and fix them' : 'All good ✓'}</span></button>`;
+  $('#cal-overview').onclick = (e) => {
+    if (e.target.closest('#ov-failed')) return openFailed();
+    const c = e.target.closest('[data-id]'); if (c) openPost(c.dataset.id);
+  };
 }
 
 // A post can be dragged to a new time until it has started going out.
@@ -692,6 +695,41 @@ function lookLine(p, editable) {
 
 // Plain words for where a post is at.
 const STATUS_WORDS = { scheduled: 'Scheduled', publishing: 'Going out now', published: 'Posted', failed: "Didn't work" };
+
+// "Needs attention": every post that didn't go out, grouped by the reason, with what to do.
+async function openFailed() {
+  const dlg = $('#post-dialog');
+  const r = await api('/posts/failed');
+  const day = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  dlg.innerHTML = `<div class="nf-dlg">
+    <h2 style="margin-top:0">${r.count ? `${r.count} post${r.count === 1 ? '' : 's'} did not go out` : 'All good ✓'}</h2>
+    ${r.count ? `<p class="muted">Here is why, in groups. Do what it says under each group, then tap <b>Try all again</b>.</p>` : '<p>Every post of the last 30 days went out.</p>'}
+    ${r.groups.map((g, gi) => `<section class="nf-group">
+      <div class="nf-head">${icon(g.platform)}<div class="grow"><b>${esc(g.why)}</b> <span class="muted">(${g.items.length})</span><p class="nf-fix">${esc(g.fix)}</p></div>
+        <button class="btn" data-nf-retry="${gi}">Try these again</button></div>
+      <ul class="nf-list">${g.items.map((it) => `<li><button class="nf-item" data-nf-open="${it.post_id}">
+        ${it.thumb_url ? (it.media_type === 'video' && !it.media_file ? '<span class="nf-thumb"></span>' : `<img class="nf-thumb" src="${it.thumb_url}" alt="" loading="lazy">`) : '<span class="nf-thumb"></span>'}
+        <span class="nf-body"><span><b>${day(it.scheduled_at)}</b> ${fmtTime(it.scheduled_at)} · ${esc(it.account_name)}</span>
+        <span class="nf-cap">${esc((it.title || it.caption || '').slice(0, 90))}</span>
+        <small class="muted">${esc(it.error || '')}</small></span></button></li>`).join('')}</ul>
+    </section>`).join('')}
+    <div class="row" style="margin-top:16px;gap:8px;flex-wrap:wrap">
+      ${r.count ? '<button class="btn primary" id="nf-all">Try all again</button>' : ''}
+      <button class="btn ghost" id="nf-close">Close</button><span class="muted" id="nf-msg" aria-live="polite"></span></div></div>`;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+  $('#nf-close').onclick = () => dlg.close();
+  const retry = async (postIds) => {
+    $('#nf-msg').textContent = 'Putting them back in line…';
+    const out = await api('/posts/retry-failed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(postIds ? { postIds } : {}) });
+    dlg.close();
+    banner(`${out.retried} post${out.retried === 1 ? '' : 's'} will try again in the next few minutes, one minute apart.`);
+    renderCalendar();
+  };
+  $('#nf-all')?.addEventListener('click', () => retry(null));
+  dlg.querySelectorAll('[data-nf-retry]').forEach((b) => b.addEventListener('click', () => retry([...new Set(r.groups[Number(b.dataset.nfRetry)].items.map((x) => x.post_id))])));
+  dlg.querySelectorAll('[data-nf-open]').forEach((b) => b.addEventListener('click', () => openPost(b.dataset.nfOpen)));
+}
 
 async function openPost(id) {
   const p = await api(`/posts/${id}`);
