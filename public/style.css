@@ -1232,3 +1232,13 @@ dialog.plan-dialog { width: min(680px, 96vw); max-height: 92vh; overflow: auto; 
 .brand-form .check input[type=checkbox] { width: 20px; height: 20px; flex: none; margin: 2px 0 0; }
 .brand-color-row .check { align-items: center; }
 .brand-color-row .check input[type=checkbox] { margin: 0; }
+/* Branding window tutorial */
+.brand-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.brand-title h2 { margin: 0; }
+.brand-coach { position: sticky; bottom: 0; z-index: 5; margin: 16px -4px -4px; padding: 14px 16px; border-radius: 16px; background: var(--card, #fff); border: 2px solid var(--accent); box-shadow: 0 10px 30px rgba(0,0,0,.22); }
+.brand-coach h3 { margin: 2px 0 6px; font-size: 1.05rem; }
+.brand-coach p { margin: 0 0 10px; }
+.bc-step { font-size: .8rem; color: var(--muted); font-weight: 600; }
+.bc-nav { display: flex; gap: 8px; align-items: center; }
+.bc-nav .grow { flex: 1; }
+.clip-brand-dlg .tour-glow { scroll-margin: 140px; }

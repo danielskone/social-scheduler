@@ -937,7 +937,7 @@ async function openBranding(jobId) {
   const box = $('#clip-brand-body');
   const seg = (name, opts, on) => `<div class="seg" data-seg="${name}">${Object.entries(opts).map(([k, v]) => `<button type="button" data-v="${k}"${k === on ? ' class="on"' : ''}>${v}</button>`).join('')}</div>`;
   box.innerHTML = `<form class="brand-form" id="brand-form">
-    <h2>Branding for this video</h2>
+    <div class="brand-title"><h2>Branding for this video</h2><button type="button" class="btn ghost brand-howto" id="brand-howto">Show me how</button></div>
     <p class="muted small">Type the business for <b>${esc(job.name)}</b>. It goes on this video's clips. Each video can have its own.</p>
     ${kits.length ? `<div class="field brand-copy"><span>Pick a saved business</span><div class="row"><select id="brand-kit">${'<option value="">Pick a business…</option>'}${kits.map((k) => `<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select><button type="button" class="btn ghost" id="brand-kit-go">Use it</button><button type="button" class="linkish" id="brand-kit-del">Forget it</button></div></div>` : ''}
     ${others.length ? `<div class="field brand-copy"><span>Same as another video?</span><div class="row"><select id="brand-copy-from"><option value="">Pick a video…</option>${others.map((j) => `<option value="${j.id}">${esc(j.name)}${j.brand.name ? ` (${esc(j.brand.name)})` : ''}</option>`).join('')}</select><button type="button" class="btn ghost" id="brand-copy-go">Copy</button></div></div>` : ''}
@@ -1103,4 +1103,54 @@ async function openBranding(jobId) {
     } catch (err) { $('#brand-msg').textContent = err.message; }
   });
   preview();
+  $('#brand-howto').onclick = () => brandTutorial(f, (v) => { if (f.endCard.checked && v !== view) $(`#brand-view [data-view="${v}"]`).click(); });
+  // The first time, the tutorial starts by itself.
+  if (!localStorage.getItem('vp-brand-tutorial')) { localStorage.setItem('vp-brand-tutorial', '1'); brandTutorial(f, (v) => { if (f.endCard.checked && v !== view) $(`#brand-view [data-view="${v}"]`).click(); }); }
+}
+
+// Step by step help inside the branding window. Each step lights up the box it is about.
+const BRAND_STEPS = [
+  { at: '.brand-preview-wrap', title: 'Your branding, step by step', text: 'This window puts a business on the clips of this video. The picture on the side shows how it will look. Tap <b>Next</b> to see each part.' },
+  { at: '#brand-kit', title: 'Saved businesses', text: 'Already saved this business before? Pick it here and tap <b>Use it</b>. Everything fills in by itself.', skipIfMissing: true },
+  { at: '.brand-logo-row', view: 'clip', title: 'Your logo', text: 'Tap <b>Pick your logo</b> and choose the picture. A PNG with a see-through background looks best.' },
+  { at: '[data-seg="corner"]', view: 'clip', title: 'Where the logo goes', text: 'Tap a corner. Then pick the logo size: Small, Medium or Big.' },
+  { at: 'input[name="name"]', view: 'clip', title: 'Name, place and phone', text: 'Type the business name, the town and the phone number. They show in a small band on the clip.' },
+  { at: 'input[name="website"]', view: 'end', title: 'Website', text: 'Type the website, like <b>fuquayvarinachristmasparade.org</b>. It shows on the ending card and makes the QR code.' },
+  { at: '.brand-color-row', title: 'Brand color', text: 'Tap the color box and pick the business color. Leave <b>Captions in this color</b> ticked to use it for the captions too.' },
+  { at: 'input[name="endCard"]', view: 'end', title: 'Ending card', text: 'The last 3 seconds of each clip show the logo big, your words, the phone and the website. Tap <b>Ending card</b> above the picture to see it.' },
+  { at: 'input[name="cta"]', view: 'end', title: 'Words on the ending card', text: 'Type what people should do, or pick one from the list, like <b>Call now</b> or <b>Visit our website</b>.' },
+  { at: 'input[name="qr"]', view: 'end', title: 'QR code', text: 'People point their phone camera at it and your website opens.' },
+  { at: 'input[name="addToPost"]', title: 'Post text', text: 'The phone and website are added at the end of the words of each post, where people can tap them.' },
+  { at: '.brand-actions', title: 'Save it', text: 'Tap <b>Put it on all clips</b>. Your clips are made again with the branding. It takes a few minutes. Tap <b>Save as a business</b> to use it again on other videos.' },
+];
+function brandTutorial(form, setView) {
+  const dlg = $('#clip-dialog');
+  const steps = BRAND_STEPS.filter((st) => !st.skipIfMissing || form.querySelector(st.at));
+  let i = 0;
+  let box = dlg.querySelector('.brand-coach');
+  if (!box) { box = document.createElement('div'); box.className = 'brand-coach'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Branding tutorial'); dlg.append(box); }
+  const clear = () => dlg.querySelectorAll('.tour-glow').forEach((el) => el.classList.remove('tour-glow'));
+  const close = () => { clear(); box.remove(); };
+  const show = () => {
+    clear();
+    const st = steps[i];
+    if (st.view) setView(st.view);
+    let el = form.querySelector(st.at);
+    if (el && el.type === 'checkbox') el = el.closest('label');
+    if (el) { el.classList.add('tour-glow'); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    const last = i === steps.length - 1;
+    box.innerHTML = `<div class="bc-step">${i + 1} of ${steps.length}</div><h3>${st.title}</h3><p>${st.text}</p>
+      <div class="bc-nav"><button type="button" class="btn ghost" data-bc="stop">${last ? 'Close' : 'Stop'}</button><span class="grow"></span>
+      ${i > 0 ? '<button type="button" class="btn ghost" data-bc="back">Back</button>' : ''}<button type="button" class="btn primary" data-bc="next">${last ? 'Done' : 'Next'}</button></div>`;
+    box.querySelector('[data-bc="next"]').focus({ preventScroll: true });
+  };
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-bc]');
+    if (!b) return;
+    if (b.dataset.bc === 'stop' || (b.dataset.bc === 'next' && i === steps.length - 1)) return close();
+    i += b.dataset.bc === 'next' ? 1 : -1;
+    show();
+  };
+  dlg.addEventListener('close', close, { once: true });
+  show();
 }
