@@ -1256,3 +1256,11 @@ dialog.plan-dialog { width: min(680px, 96vw); max-height: 92vh; overflow: auto; 
 .nf-body { display: grid; gap: 2px; min-width: 0; }
 .nf-cap { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nf-body small { overflow-wrap: anywhere; }
+
+/* AI videos: note in New post + switch on the Accounts page */
+.ai-note { border: 1px solid #c9b6ff; background: #f6f2ff; border-radius: 12px; padding: 12px 14px; }
+.ai-note p { margin: 6px 0 0; }
+.ai-warn-head { color: #b3261e; font-weight: 600; }
+.ai-warn { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.ai-acct { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: .9rem; }
+@media (prefers-color-scheme: dark) { .ai-note { background: #241d38; border-color: #4b3d7a; } .ai-warn-head { color: #ff8a80; } }

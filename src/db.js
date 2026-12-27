@@ -84,6 +84,12 @@ const targetCols = db.prepare('PRAGMA table_info(post_targets)').all().map((c) =
 if (!targetCols.includes('attempts')) db.exec('ALTER TABLE post_targets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
 if (!targetCols.includes('retry_at')) db.exec('ALTER TABLE post_targets ADD COLUMN retry_at TEXT');
 
+// Added later: accounts whose videos are all made with AI (for example an AI presenter).
+// TikTok posts to them are always labeled "AI-generated" (TikTok's rules for realistic AI video).
+if (!db.prepare('PRAGMA table_info(accounts)').all().some((c) => c.name === 'ai')) {
+  db.exec('ALTER TABLE accounts ADD COLUMN ai INTEGER NOT NULL DEFAULT 0');
+}
+
 // Look-up shortcuts so the calendar and analytics stay quick as posts pile up.
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_posts_scheduled ON posts(scheduled_at);

@@ -814,6 +814,7 @@ async function renderCompose(dateIso, clipId) {
     : `<span class="muted">No accounts yet. <a href="#accounts">Connect one first.</a></span>`;
   $('#pick-all-accounts').textContent = 'Pick all';
   $('#pick-all-accounts').hidden = accounts.length < 2;
+  updateAiNote();
   $('#quick-times').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
   let when = dateIso ? new Date(dateIso) : new Date(Date.now() + 3600e3);
   if (!dateIso) when.setMinutes(0, 0, 0); // the next whole hour
@@ -977,6 +978,27 @@ function updatePreview() {
 }
 form.addEventListener('input', updatePreview);
 form.addEventListener('change', () => updateTikTok());
+form.addEventListener('input', () => updateAiNote());
+form.addEventListener('change', () => updateAiNote());
+
+// ---------- AI videos (accounts marked "made with AI" on the Accounts page) ----------
+// Shows how the AI label is added and warns about words TikTok does not allow on AI videos.
+function updateAiNote() {
+  const box = $('#ai-note');
+  const picked = accounts.filter((a) => a.ai && form.querySelector(`[name=accountIds][value="${a.id}"]:checked`));
+  box.hidden = !picked.length;
+  if (!picked.length) { box.innerHTML = ''; return; }
+  const tiktokPicked = picked.some((a) => a.platform === 'tiktok');
+  const direct = tt.mode === 'direct';
+  const label = tiktokPicked
+    ? direct ? 'TikTok will show the label "Creator labeled as AI-generated" on this video.'
+      : 'TikTok sends it to your TikTok inbox first. Before you tap Post there, tap More options and turn on AI-generated content. Your phone alert will remind you.'
+    : 'Turn on the AI label in the app when it asks.';
+  const warn = (window.checkAiCaption ? window.checkAiCaption(form.caption.value) : [])
+    .map((w) => `<li><b>${esc(w.why)}</b> ${esc(w.fix)}</li>`).join('');
+  box.innerHTML = `<b>AI video</b> <span class="muted">(${esc(picked.map((a) => a.name).join(', '))})</span>
+    <p>${esc(label)}</p>${warn ? `<p class="ai-warn-head">Change these words so TikTok does not remove it:</p><ul class="ai-warn">${warn}</ul>` : '<p class="muted">The words look fine for an AI video.</p>'}`;
+}
 
 // ---------- TikTok choices (only when TikTok posts by itself) ----------
 // TikTok's rules: show who is posting, let the person pick who can see it (no default),
@@ -1015,6 +1037,13 @@ function drawTikTokChoices() {
     c.disabled = Boolean(off) || !i;
     c.closest('label').title = off ? 'Turned off in your TikTok settings' : '';
   }
+  // AI accounts (Accounts page): the AI label is always on and can't be turned off here.
+  const aiAcct = accounts.find((a) => String(a.id) === String(tt.acct))?.ai;
+  $('#tt-ai').checked = Boolean(aiAcct);
+  $('#tt-ai').disabled = Boolean(aiAcct);
+  $('#tt-ai-help').textContent = aiAcct
+    ? 'Always on: you marked this account as AI videos on the Accounts page. TikTok adds the label "Creator labeled as AI-generated".'
+    : 'Turn on if this video was made or changed a lot with AI. TikTok adds the label "Creator labeled as AI-generated".';
 }
 // Length of the chosen video, to check it against what TikTok allows this account.
 function ttVideoLength() {
@@ -1033,6 +1062,7 @@ function ttChoices() {
   return {
     privacy: $('#tt-privacy').value, comment: $('#tt-comment').checked, duet: $('#tt-duet').checked, stitch: $('#tt-stitch').checked,
     disclose: $('#tt-disclose').checked, brand: $('#tt-brand').checked, branded: $('#tt-branded').checked,
+    ai: $('#tt-ai').checked,
   };
 }
 function checkTikTok() {
@@ -1498,9 +1528,20 @@ async function renderAccounts() {
 
   $('#account-list').innerHTML = accounts.map((a) => `<div class="account">
       ${acctAvatar(a)}
-      <div class="grow"><b>${esc(a.name)}</b><div class="muted">${icon(a.platform)} ${a.platform === 'facebook' ? 'Facebook Page' : ({ youtube: 'YouTube channel', tiktok: 'TikTok' }[a.platform] || 'Instagram') + (a.username ? ' · @' + esc(a.username) : '')}</div></div>
+      <div class="grow"><b>${esc(a.name)}</b><div class="muted">${icon(a.platform)} ${a.platform === 'facebook' ? 'Facebook Page' : ({ youtube: 'YouTube channel', tiktok: 'TikTok' }[a.platform] || 'Instagram') + (a.username ? ' · @' + esc(a.username) : '')}</div>
+      ${a.platform === 'tiktok' ? `<label class="check ai-acct" title="TikTok requires a label on realistic AI videos"><input type="checkbox" data-ai="${a.id}"${a.ai ? ' checked' : ''}> <span>All videos here are made with AI</span></label>` : ''}</div>
       <button class="btn danger" data-remove="${a.id}">Remove</button></div>`).join('')
     || '<p class="muted">No accounts connected yet.</p>';
+  $('#account-list').onchange = async (e) => {
+    const id = e.target.dataset.ai;
+    if (!id) return;
+    try {
+      await api(`/accounts/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ai: e.target.checked }) });
+      const a = accounts.find((x) => String(x.id) === id);
+      if (a) a.ai = e.target.checked;
+      banner(e.target.checked ? 'Done. Every TikTok video on this account will be labeled AI-generated.' : 'AI label turned off for this account.');
+    } catch (err) { e.target.checked = !e.target.checked; alert(err.message); }
+  };
   $('#account-list').onclick = async (e) => {
     const id = e.target.dataset.remove;
     if (id && confirm('Remove this account? Its scheduled posts to it will be cancelled.')) {
