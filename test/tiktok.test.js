@@ -254,3 +254,45 @@ test('inbox posts are matched to the real TikTok videos (caption first, then nex
   const links = matchInbox(targets, videos).map((l) => [l.target.id, l.video.id]).sort();
   assert.deepEqual(links, [[1, '902'], [2, '901']]);
 });
+
+test('AI account: switch saves, direct posts carry is_aigc, inbox alert says how to add the AI label', async () => {
+  const acct = db.prepare("SELECT * FROM accounts WHERE platform='tiktok'").get();
+  const set = (ai) => fetch(`${base}/api/accounts/${acct.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ai }) });
+  assert.equal((await set('yes')).status, 400);
+  assert.equal((await set(true)).status, 200);
+  const list = await (await fetch(`${base}/api/accounts`)).json();
+  assert.equal(list.find((a) => a.id === acct.id).ai, true);
+
+  // Direct: every post is labeled, even when the AI switch in New post was off.
+  process.env.TIKTOK_MODE = 'direct';
+  statusFor = 'PUBLISH_COMPLETE';
+  const before = calls.filter((c) => c.path === '/v2/post/publish/video/init/').length;
+  const postId = await schedule('Trinity in the ribbed knit set', { privacy: 'SELF_ONLY', comment: true, duet: false, stitch: false, disclose: false, ai: false });
+  await scheduler.publishDue();
+  delete process.env.TIKTOK_MODE;
+  assert.equal(target(postId).status, 'published', target(postId).error);
+  const inits = calls.filter((c) => c.path === '/v2/post/publish/video/init/');
+  assert.equal(inits.length, before + 1);
+  assert.equal(JSON.parse(inits.at(-1).body.toString()).post_info.is_aigc, true);
+
+  // Inbox: TikTok can't take the label, so the phone alert tells him where to turn it on.
+  statusFor = 'SEND_TO_USER_INBOX';
+  const config = require('../src/config');
+  fs.writeFileSync(path.join(config.mediaDir, 'ai-test.mp4'), 'fakevideo');
+  const fresh = db.prepare('SELECT * FROM accounts WHERE id=?').get(acct.id);
+  const res = await tiktok.publishTikTok({ ...fresh, ai: true }, { media_type: 'video', media_file: 'ai-test.mp4', caption: 'Knit set' }, { pollMs: 1 });
+  assert.match(res.note, /More options, then turn on AI-generated content/);
+  const plain = await tiktok.publishTikTok({ ...fresh, ai: false }, { media_type: 'video', media_file: 'ai-test.mp4', caption: 'Knit set' }, { pollMs: 1 });
+  assert.doesNotMatch(plain.note, /AI-generated/);
+  await set(false);
+});
+
+test('AI caption check flags fake-review, results and "not AI" words, and passes plain product words', () => {
+  const { checkAiCaption } = require('../public/aicheck');
+  const keys = (t) => checkAiCaption(t).map((w) => w.key);
+  assert.deepEqual(keys('Ribbed knit set, true to size, 4 colors. Tap the bag to shop.'), []);
+  assert.deepEqual(keys('I wore this all weekend and love it'), ['experience']);
+  assert.deepEqual(keys('This dress is slimming, before and after!'), ['results']);
+  assert.deepEqual(keys('Real girl, not AI'), ['real']);
+  assert.deepEqual(keys('Same as Taylor Swift wore'), ['person']);
+});

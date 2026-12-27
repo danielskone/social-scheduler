@@ -91,6 +91,7 @@
             <span class="step-head"><b class="step-n">2</b>What do you want to say? <small id="caption-count"></small></span>
             <textarea name="caption" rows="6" placeholder="Type your words here. Add hashtags like #christmas if you want."></textarea>
           </label>
+          <div class="field ai-note" id="ai-note" hidden aria-live="polite"></div>
           <div class="field tt-field" id="tt-field" hidden>
             <span>TikTok settings</span>
             <div class="tt-creator" id="tt-creator"></div>
@@ -110,6 +111,10 @@
                 <label class="check"><input type="checkbox" id="tt-branded"> <span><b>Branded content</b> <small class="muted">You are promoting another brand or a third party. This video will be classified as Branded Content.</small></span></label>
                 <p class="tt-label" id="tt-label" aria-live="polite"></p>
               </div>
+            </div>
+            <div class="tt-row">
+              <label class="tt-switch"><input type="checkbox" id="tt-ai" role="switch"> <span><b>AI-generated content</b>
+                <small class="muted" id="tt-ai-help">Turn on if this video was made or changed a lot with AI. TikTok adds the label "Creator labeled as AI-generated".</small></span></label>
             </div>
             <p class="tt-consent" id="tt-consent"></p>
             <small class="muted">After you post, it may take a few minutes for the video to process and show on your TikTok profile.</small>
@@ -476,6 +481,7 @@
   <script src="/crm-extra7.js"></script>
   <script src="/crm-extra8.js"></script>
   <script src="/crm.js"></script>
+  <script src="/aicheck.js"></script>
   <script src="/app.js"></script>
   <script src="/fill.js"></script>
   <script src="/clips.js"></script>

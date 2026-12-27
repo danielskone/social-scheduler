@@ -404,7 +404,17 @@ api.post('/tutorial', (req, res) => {
 });
 
 api.get('/accounts', (req, res) => {
-  res.json(db.prepare('SELECT id, platform, external_id, name, username, picture_url FROM accounts ORDER BY platform, name').all());
+  res.json(db.prepare('SELECT id, platform, external_id, name, username, picture_url, ai FROM accounts ORDER BY platform, name').all()
+    .map((a) => ({ ...a, ai: Boolean(a.ai) })));
+});
+
+// "All videos on this account are made with AI": TikTok then labels every post AI-generated.
+api.patch('/accounts/:id', (req, res) => {
+  const a = db.prepare('SELECT id FROM accounts WHERE id=?').get(Number(req.params.id));
+  if (!a) return res.status(404).json({ error: 'Account not found.' });
+  if (typeof req.body.ai !== 'boolean') return res.status(400).json({ error: 'Nothing to change.' });
+  db.prepare('UPDATE accounts SET ai=? WHERE id=?').run(req.body.ai ? 1 : 0, a.id);
+  res.json({ ok: true, ai: req.body.ai });
 });
 
 api.delete('/accounts/:id', (req, res) => {

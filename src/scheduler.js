@@ -53,7 +53,7 @@ async function publishDue(now = new Date()) {
   running = true;
   try {
     const due = db.prepare(`
-      SELECT t.id AS target_id, t.account_id AS target_account, p.*, a.platform, a.external_id, a.access_token, a.name AS account_name, a.username AS account_username
+      SELECT t.id AS target_id, t.account_id AS target_account, p.*, a.platform, a.external_id, a.access_token, a.name AS account_name, a.username AS account_username, a.ai AS account_ai
       FROM post_targets t
       JOIN posts p ON p.id = t.post_id
       JOIN accounts a ON a.id = t.account_id
@@ -91,7 +91,7 @@ async function publishDue(now = new Date()) {
         continue;
       }
       db.prepare(`UPDATE post_targets SET status='publishing', error=NULL WHERE id=?`).run(row.target_id);
-      const account = { platform: row.platform, external_id: row.external_id, access_token: row.access_token, username: row.account_username };
+      const account = { platform: row.platform, external_id: row.external_id, access_token: row.access_token, username: row.account_username, ai: Boolean(row.account_ai) };
       try {
         if (row.media_source_url && !row.media_file) {
           row.media_file = await media.ensureMedia(row.id).catch((e) => { throw Object.assign(e, { stage: 'media' }); });

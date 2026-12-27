@@ -148,7 +148,7 @@ function cleanSettings(raw) {
   if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { return { error: 'TikTok settings could not be read.' }; } }
   if (!o || typeof o !== 'object') return { settings: null };
   if (!PRIVACY.includes(o.privacy)) return { error: 'Choose who can see the TikTok video.' };
-  const s = { privacy: o.privacy, comment: Boolean(o.comment), duet: Boolean(o.duet), stitch: Boolean(o.stitch), disclose: Boolean(o.disclose) };
+  const s = { privacy: o.privacy, comment: Boolean(o.comment), duet: Boolean(o.duet), stitch: Boolean(o.stitch), disclose: Boolean(o.disclose), ai: Boolean(o.ai) };
   s.brand = s.disclose && Boolean(o.brand);
   s.branded = s.disclose && Boolean(o.branded);
   if (s.disclose && !s.brand && !s.branded) return { error: 'You need to indicate if your content promotes yourself, a third party, or both.' };
@@ -197,6 +197,8 @@ async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60, uplo
         disable_stitch: !choice.stitch || Boolean(creator.stitch_disabled),
         brand_content_toggle: Boolean(choice.branded),
         brand_organic_toggle: Boolean(choice.brand),
+        // TikTok shows "Creator labeled as AI-generated" on the video. Always on for AI accounts.
+        is_aigc: Boolean(choice.ai || account.ai),
       },
       source_info,
     });
@@ -234,7 +236,9 @@ async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60, uplo
     if (!direct && s.status === 'SEND_TO_USER_INBOX') {
       // Inbox uploads don't carry a caption, so the alert includes it to copy and paste.
       const caption = String(post.caption || '').trim();
-      return { id: publishId, permalink: null, note: `TikTok: open the TikTok app and tap the notification to finish posting.${caption ? `\nCaption to copy:\n${caption.slice(0, 2200)}` : ''}` };
+      // The inbox can't carry TikTok's AI label, so AI accounts get the steps to turn it on.
+      const ai = account.ai ? '\nThis is an AI video. Before you tap Post: tap More options, then turn on AI-generated content.' : '';
+      return { id: publishId, permalink: null, note: `TikTok: open the TikTok app and tap the notification to finish posting.${ai}${caption ? `\nCaption to copy:\n${caption.slice(0, 2200)}` : ''}` };
     }
     if (direct && s.status === 'PUBLISH_COMPLETE') {
       const vid = (resp.raw.match(/publicl?a?l?y_available_post_id"\s*:\s*\[\s*"?(\d+)/) || [])[1];
