@@ -1264,3 +1264,16 @@ dialog.plan-dialog { width: min(680px, 96vw); max-height: 92vh; overflow: auto; 
 .ai-warn { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; }
 .ai-acct { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: .9rem; }
 @media (prefers-color-scheme: dark) { .ai-note { background: #241d38; border-color: #4b3d7a; } .ai-warn-head { color: #ff8a80; } }
+
+/* Outfit video maker (New post) */
+.outfit-open { justify-self: start; margin-top: -4px; }
+.outfit-open small { font-weight: 500; }
+dialog.outfit-dialog { width: min(600px, 96vw); max-height: 92vh; overflow: auto; display: grid; gap: 12px; }
+dialog.outfit-dialog:not([open]) { display: none; }
+.of-list { display: grid; gap: 10px; }
+.of-item { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
+.of-item img, .of-item video { width: 84px; height: 150px; object-fit: cover; border-radius: 10px; margin: 0; max-height: none; }
+.of-item-text { display: grid; gap: 6px; }
+.of-item-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.of-item-btns .btn { padding: 6px 10px; }
+.of-msg { color: var(--muted, #666); min-height: 1em; margin: 0; }
