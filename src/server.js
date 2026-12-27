@@ -452,6 +452,18 @@ async function gifToVideo(req) {
   return null;
 }
 
+// Outfit video presets: ready-made ones plus your own saved ones.
+api.get('/outfit-presets', (req, res) => res.json(outfit.listPresets()));
+api.post('/outfit-presets', (req, res) => {
+  const out = outfit.savePreset(req.body || {});
+  if (out.error) return res.status(400).json({ error: out.error });
+  res.json({ ok: true, preset: out.preset, presets: outfit.listPresets() });
+});
+api.delete('/outfit-presets/:name', (req, res) => {
+  if (!outfit.deletePreset(req.params.name)) return res.status(404).json({ error: 'That preset was not found. Ready-made presets cannot be removed.' });
+  res.json({ ok: true, presets: outfit.listPresets() });
+});
+
 // Outfit video maker (New post): photos or clips in, one tall labeled video out.
 api.post('/outfit-video', upload.array('files', outfit.MAX_ITEMS), async (req, res) => {
   let labels = [];
