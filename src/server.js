@@ -6,6 +6,7 @@ const multer = require('multer');
 const look = require('./look');
 const fit = require('./fit');
 const gif = require('./gif');
+const outfit = require('./outfit');
 const os = require('os');
 const config = require('./config');
 const db = require('./db');
@@ -450,6 +451,23 @@ async function gifToVideo(req) {
   Object.assign(req.file, { path: dest, filename, mimetype: 'video/mp4', size: fs.statSync(dest).size });
   return null;
 }
+
+// Outfit video maker (New post): photos or clips in, one tall labeled video out.
+api.post('/outfit-video', upload.array('files', outfit.MAX_ITEMS), async (req, res) => {
+  let labels = [];
+  try { labels = [].concat(JSON.parse(req.body.labels || '[]')).map((l) => String(l || '').slice(0, 80)); } catch { labels = []; }
+  try {
+    const out = await outfit.make({
+      files: req.files || [], labels, top: String(req.body.top || '').slice(0, 120),
+      photoSec: req.body.photoSec, aiTag: !/^(0|false|off)$/i.test(String(req.body.aiTag ?? '1')),
+    });
+    res.json({ ...out, url: `/media/outfit/${out.file}` });
+  } catch (err) {
+    for (const f of req.files || []) fs.rmSync(f.path, { force: true });
+    console.error('[outfit] ', err.message);
+    res.status(400).json({ error: /Pick/.test(err.message) ? err.message : 'The outfit video could not be made. Try other photos or clips.' });
+  }
+});
 
 function loadPost(id) {
   const post = db.prepare('SELECT * FROM posts WHERE id=?').get(id);

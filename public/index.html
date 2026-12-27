@@ -129,6 +129,7 @@
             <input type="file" name="media" class="big-file" accept="image/jpeg,image/png,image/gif,video/mp4,video/quicktime">
             <small class="muted" id="gif-note" hidden>GIFs post as a short video, so they move on Facebook, Instagram, TikTok and YouTube.</small>
           </label>
+          <button type="button" class="btn outfit-open" id="outfit-open">👗 Make an outfit video <small class="muted">from photos or clips</small></button>
           <div class="field fit-field" id="fit-field" hidden>
             <label class="check"><input type="checkbox" id="fit-each" checked> <span><b>Fit each app</b> <small class="muted">The right shape for every app. Nothing gets cut off.</small></span></label>
             <div class="fit-card" id="fit-card" hidden>
@@ -455,6 +456,7 @@
 
   <div class="app-switch-pop" id="app-switch-pop" hidden></div>
   <dialog id="post-dialog"></dialog>
+  <dialog id="outfit-dialog" class="outfit-dialog" aria-label="Make an outfit video"></dialog>
   <dialog id="plan-dialog" class="plan-dialog" aria-label="Fill my month"></dialog>
   <dialog id="an-dialog" class="an-dialog"></dialog>
   <div id="hover-card" class="hover-card" hidden></div>
@@ -484,6 +486,7 @@
   <script src="/aicheck.js"></script>
   <script src="/app.js"></script>
   <script src="/fill.js"></script>
+  <script src="/outfit.js"></script>
   <script src="/clips.js"></script>
   <script src="/tour.js"></script>
   <script src="/install.js"></script>
