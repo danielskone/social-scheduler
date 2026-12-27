@@ -697,12 +697,12 @@ function lookLine(p, editable) {
 const STATUS_WORDS = { scheduled: 'Scheduled', publishing: 'Going out now', published: 'Posted', failed: "Didn't work" };
 
 // "Needs attention": every post that didn't go out, grouped by the reason, with what to do.
-async function openFailed() {
+async function openFailed(platform = null) {
   const dlg = $('#post-dialog');
-  const r = await api('/posts/failed');
+  const r = await api(`/posts/failed${platform ? `?platform=${encodeURIComponent(platform)}` : ''}`);
   const day = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   dlg.innerHTML = `<div class="nf-dlg">
-    <h2 style="margin-top:0">${r.count ? `${r.count} post${r.count === 1 ? '' : 's'} did not go out` : 'All good ✓'}</h2>
+    <h2 style="margin-top:0">${r.count ? `${r.count} post${r.count === 1 ? '' : 's'} did not go out${platform ? ` on ${NAMES[platform] || platform}` : ''}` : 'All good ✓'}</h2>
     ${r.count ? `<p class="muted">Here is why, in groups. Do what it says under each group, then tap <b>Try all again</b>.</p>` : '<p>Every post of the last 30 days went out.</p>'}
     ${r.groups.map((g, gi) => `<section class="nf-group">
       <div class="nf-head">${icon(g.platform)}<div class="grow"><b>${esc(g.why)}</b> <span class="muted">(${g.items.length})</span><p class="nf-fix">${esc(g.fix)}</p></div>
@@ -1301,7 +1301,8 @@ function drawAnalytics() {
   const tapTile = { 'Likes, comments and shares': 'eng', Comments: 'eng', Views: 'views' };
   $('#an-tiles').innerHTML = tiles.map(([l, v, b, e]) => `<div class="tile${tapTile[l] ? ' tap' : ''}" ${tapTile[l] ? `data-tile="${tapTile[l]}" role="button" tabindex="0" title="See the posts behind this number"` : ''}><div class="label"><span class="emo">${e}</span>${l}</div>
     <div class="value">${fmtN(v)}</div><div class="sub">${change(v, b)} <span class="muted">vs last ${days} days</span></div></div>`).join('')
-    + (failed ? `<a class="tile bad" href="#calendar"><div class="label"><span class="emo">⚠️</span>Failed posts</div><div class="value">${failed}</div><div class="sub muted">Open the calendar to retry</div></a>` : '');
+    + (failed ? `<button type="button" class="tile bad tap" id="an-failed"><div class="label"><span class="emo">⚠️</span>Failed posts</div><div class="value">${failed}</div><div class="sub muted">Tap to see why and fix them</div></button>` : '');
+  $('#an-failed')?.addEventListener('click', () => openFailed(anPlatform === 'all' ? null : anPlatform));
 
   // Engagement by day, stacked by platform
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - days + 1);

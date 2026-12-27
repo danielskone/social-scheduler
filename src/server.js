@@ -665,6 +665,7 @@ api.get('/posts/times', (req, res) => {
 function errorHelp(platform, error) {
   const e = String(error || '').toLowerCase();
   const name = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' }[platform] || platform;
+  if (platform === 'tiktok' && /pending_share|inbox|waiting to be posted|clear the tiktok inbox/.test(e)) return { key: 'inbox', why: 'Your TikTok inbox is full of videos waiting for you.', fix: 'TikTok sends each video to your TikTok inbox first, because the TikTok review is not done yet. On your phone, open the TikTok app, tap Inbox, then tap each Viral Post video and post it (or delete it). Then tap Try these again.' };
   if (/session|token|expired|oauth|re-?connect|190\b|invalid_grant|unauthori[sz]ed|access_token/.test(e)) return { key: 'login', why: `${name} signed this account out.`, fix: `Open Accounts and tap Reconnect on this account. Then tap Try all again.` };
   if (/quota|uploadlimit|too many|rate|spam|limit reached|come back later|spam_risk|reached the limit/.test(e)) return { key: 'limit', why: `${name} said too many posts for now.`, fix: platform === 'youtube' ? 'YouTube allows about 6 uploads a day for now. Try again tomorrow, or spread these posts out.' : platform === 'tiktok' ? 'TikTok allows only a few posts a day until its review is approved. Try again tomorrow.' : 'Wait a few hours, then tap Try all again.' };
   if (/permission|\(#10\)|\(#200\)|scope|not authorized|does not have|requires/.test(e)) return { key: 'perm', why: `${name} has not given Viral Post permission for this.`, fix: 'Open Accounts and tap Reconnect, and say yes to every permission it asks for.' };
@@ -677,7 +678,7 @@ api.get('/posts/failed', (req, res) => {
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
   const rows = db.prepare(`SELECT t.id AS target_id, t.post_id, t.error, p.scheduled_at, p.caption, p.title, p.media_file, p.media_source_url, p.media_type, a.platform, a.name AS account_name
     FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN accounts a ON a.id=t.account_id
-    WHERE t.status='failed' AND p.scheduled_at >= ? ORDER BY p.scheduled_at`).all(since);
+    WHERE t.status='failed' AND p.scheduled_at >= ? AND (? IS NULL OR a.platform = ?) ORDER BY p.scheduled_at`).all(since, req.query.platform || null, req.query.platform || null);
   const groups = new Map();
   for (const r of rows) {
     const h = errorHelp(r.platform, r.error);

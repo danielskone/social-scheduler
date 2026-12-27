@@ -319,7 +319,7 @@ function drawViewsHero(data) {
   countUp($('#hero-num'), total.views || 0);
 
   // Posts wall: your latest posts, all together.
-  const wall = data.posts.filter((p) => p.media_type && (p.thumb_url || p.media_url)).slice(0, 30);
+  const wall = data.posts.filter((p) => p.media_type && (p.thumb_url || p.media_url) && (typeof anPlatform === 'undefined' || anPlatform === 'all' || p.platform === anPlatform)).slice(0, 30);
   $('#an-wall').innerHTML = wall.length ? `<div class="panel wall-panel">
       <div class="panel-head"><h2>Your posts wall</h2><span class="muted small">${data.posts.length} out in the last ${days} days${total.sendingNow ? ' · <span class="hero-live"><i></i>Posting now</span>' : ''}</span></div>
       <div class="wall">${wall.map((p) => `<button type="button" class="wall-tile" data-tid="${p.id}" title="${esc((p.title || p.caption || '').slice(0, 80))}">
