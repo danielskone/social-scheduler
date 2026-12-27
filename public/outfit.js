@@ -7,6 +7,57 @@
   if (!dlg || !openBtn) return;
   const form = document.getElementById('compose-form') || document.querySelector('form [name=media]')?.form;
   let picked = []; // [{ file, url, label }]
+  let presets = null; // from the Mac: ready-made ones, then your own
+  let preset = null; // the one picked now
+
+  async function loadPresets() {
+    try { presets = await (await fetch('/api/outfit-presets')).json(); } catch { presets = []; }
+    if (!Array.isArray(presets)) presets = [];
+  }
+  // Picking a preset fills in the top line, seconds, AI tag and each picture's label.
+  function usePreset(name) {
+    remember();
+    preset = presets.find((p) => p.name === name) || null;
+    if (preset) {
+      dlg.dataset.top = preset.top || '';
+      dlg.dataset.sec = String(preset.photoSec || 2);
+      dlg.dataset.ai = preset.aiTag === false ? '0' : '1';
+      picked.forEach((p, i) => { p.label = preset.labels?.[i] ?? p.label; });
+    }
+    draw();
+  }
+  function presetBox() {
+    if (!preset) return '';
+    const prompts = (preset.prompts || []).map((p, i) => `
+      <div class="of-prompt"><div><b>${escH(p.title || `Picture ${i + 1}`)}</b><p>${escH(p.text)}</p></div>
+        <button type="button" class="btn" data-copy="${i}">Copy</button></div>`).join('');
+    return `<div class="of-preset">
+      ${preset.how ? `<p>${escH(preset.how)}</p>` : ''}
+      ${prompts ? `<details open><summary>Words for your AI picture tool (${preset.prompts.length})</summary>${prompts}</details>` : ''}
+      ${preset.labels?.some(Boolean) ? `<p class="muted">Labels in order: ${preset.labels.filter(Boolean).map(escH).join(', ')}</p>` : ''}
+    </div>`;
+  }
+  async function savePreset() {
+    remember();
+    const name = (prompt('Name for this preset:', preset && !preset.builtIn ? preset.name : '') || '').trim();
+    if (!name) return;
+    const body = {
+      name, how: preset?.how || '', top: dlg.dataset.top || '', photoSec: Number(dlg.dataset.sec || 2), aiTag: dlg.dataset.ai !== '0',
+      labels: picked.length ? picked.map((p) => p.label) : (preset?.labels || []), prompts: preset?.prompts || [],
+    };
+    const res = await fetch('/api/outfit-presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return draw(out.error || 'The preset could not be saved.');
+    presets = out.presets; preset = presets.find((p) => p.name === out.preset.name) || null;
+    draw(`Saved. Next time, pick "${out.preset.name}" at the top.`);
+  }
+  async function deletePreset() {
+    if (!preset || preset.builtIn || !confirm(`Remove the preset "${preset.name}"?`)) return;
+    const res = await fetch(`/api/outfit-presets/${encodeURIComponent(preset.name)}`, { method: 'DELETE' });
+    const out = await res.json().catch(() => ({}));
+    if (res.ok) { presets = out.presets; preset = null; }
+    draw(res.ok ? 'Preset removed.' : out.error);
+  }
 
   const escH = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const aiPicked = () => (window.accounts || (typeof accounts !== 'undefined' ? accounts : []))
@@ -15,6 +66,9 @@
   function draw(msg = '') {
     dlg.innerHTML = `
       <h2>👗 Make an outfit video</h2>
+      <label class="field"><span>Start from a preset <small>(you don't have to)</small></span>
+        <select id="of-preset"><option value="">No preset</option>${(presets || []).map((p) => `<option value="${escH(p.name)}"${preset?.name === p.name ? ' selected' : ''}>${escH(p.name)}${p.builtIn ? '' : ' (mine)'}</option>`).join('')}</select></label>
+      ${presetBox()}
       <p class="muted">Pick a photo or short clip for each outfit, in order. Each photo shows for a moment with a slow zoom. Clips keep their length (up to 15 seconds). Add a sound in the TikTok app before you post.</p>
       <label class="field"><span><b>1</b> Photos or clips of each outfit</span>
         <input type="file" id="of-files" class="big-file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime"></label>
@@ -38,15 +92,27 @@
       <label class="check"><input type="checkbox" id="of-ai"${dlg.dataset.ai !== '0' ? ' checked' : ''}> <span><b>Show "AI-generated" in the corner</b> <small class="muted">Keep this on for Trinity and other AI videos.</small></span></label>
       <p class="of-msg" id="of-msg" aria-live="polite">${escH(msg)}</p>
       <div class="row end">
+        <button type="button" class="btn ghost" id="of-save">Save as my preset</button>
+        ${preset && !preset.builtIn ? '<button type="button" class="btn ghost" id="of-del">Remove preset</button>' : ''}
         <button type="button" class="btn ghost" id="of-cancel">Cancel</button>
         <button type="button" class="btn primary" id="of-make" ${picked.length ? '' : 'disabled'}>Make my video</button>
       </div>`;
     dlg.querySelector('#of-files').onchange = (e) => {
-      for (const file of e.target.files) picked.push({ file, url: URL.createObjectURL(file), label: '' });
+      for (const file of e.target.files) picked.push({ file, url: URL.createObjectURL(file), label: preset?.labels?.[picked.length] || '' });
       remember(); draw();
     };
     dlg.querySelector('#of-cancel').onclick = () => dlg.close();
     dlg.querySelector('#of-make').onclick = make;
+    dlg.querySelector('#of-preset').onchange = (e) => usePreset(e.target.value);
+    dlg.querySelector('#of-save').onclick = savePreset;
+    dlg.querySelector('#of-del')?.addEventListener('click', deletePreset);
+    dlg.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => {
+      const text = preset.prompts[Number(b.dataset.copy)].text;
+      try { await navigator.clipboard.writeText(text); } catch {
+        const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+      }
+      b.textContent = 'Copied ✓'; setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+    }; });
     dlg.querySelector('#of-list').oninput = (e) => { const i = e.target.dataset.i; if (i !== undefined) picked[i].label = e.target.value; };
     dlg.querySelector('#of-list').onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -96,8 +162,9 @@
     }
   }
 
-  openBtn.onclick = () => {
+  openBtn.onclick = async () => {
     if (!('ai' in dlg.dataset) && aiPicked()) dlg.dataset.ai = '1';
+    if (!presets) await loadPresets();
     draw();
     dlg.showModal();
     dlg.scrollTop = 0;

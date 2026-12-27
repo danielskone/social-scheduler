@@ -53,3 +53,28 @@ test('no files is refused with a plain message', async () => {
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /Pick at least one/);
 });
+
+test('presets: the two ready-made ones are there, your own can be saved, replaced and removed', async () => {
+  const list = await (await fetch(`${base}/api/outfit-presets`)).json();
+  assert.deepEqual(list.map((p) => p.name), ['Color Combo Couple', 'Trinity Outfit Try-On']);
+  const couple = list[0];
+  assert.equal(couple.top, 'Which color combo is your favorite?');
+  assert.equal(couple.labels.length, 5);
+  assert.equal(couple.prompts.length, 5);
+  assert.match(couple.prompts[1].text, /burgundy and blush pink/);
+  assert.equal(list[1].prompts.length, 5);
+
+  const post = (b) => fetch(`${base}/api/outfit-presets`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+  assert.equal((await post({ name: 'color combo couple' })).status, 400); // ready-made names are taken
+  assert.equal((await post({ name: '  ' })).status, 400);
+  let r = await post({ name: 'Denim week', top: 'Pick one', photoSec: 3, aiTag: true, labels: ['A', 'B'], prompts: couple.prompts });
+  assert.equal(r.status, 200);
+  r = await post({ name: 'Denim week', top: 'Pick one!', photoSec: 99, labels: ['A'] });
+  const saved = (await r.json()).presets.filter((p) => !p.builtIn);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].top, 'Pick one!');
+  assert.equal(saved[0].photoSec, 6);
+  assert.equal((await fetch(`${base}/api/outfit-presets/Color%20Combo%20Couple`, { method: 'DELETE' })).status, 404);
+  assert.equal((await fetch(`${base}/api/outfit-presets/Denim%20week`, { method: 'DELETE' })).status, 200);
+  assert.equal((await (await fetch(`${base}/api/outfit-presets`)).json()).length, 2);
+});

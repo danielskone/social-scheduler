@@ -1277,3 +1277,9 @@ dialog.outfit-dialog:not([open]) { display: none; }
 .of-item-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .of-item-btns .btn { padding: 6px 10px; }
 .of-msg { color: var(--muted, #666); min-height: 1em; margin: 0; }
+.of-preset { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; }
+.of-preset p { margin: 0; }
+.of-preset summary { font-weight: 600; cursor: pointer; }
+.of-prompt { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.of-prompt p { font-size: .88rem; margin-top: 4px; }
+.outfit-dialog .row.end { flex-wrap: wrap; gap: 8px; }
