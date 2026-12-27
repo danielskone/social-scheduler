@@ -37,6 +37,11 @@ test('failed posts are grouped by reason with what to do, and Try again puts the
   assert.match(r.groups[0].fix, /YouTube allows about 6 uploads a day/);
   assert.match(r.groups[1].fix, /Reconnect/);
 
+  const tt = db.prepare("INSERT INTO accounts (platform, external_id, name, access_token) VALUES ('tiktok','T','NC North Pole','t')").run().lastInsertRowid;
+  add(tt, day(1), 'failed', 'Your TikTok inbox has too many videos waiting to be posted. Open TikTok > Inbox and post or delete them. (waited 3 days; clear the TikTok inbox, then click Retry)');
+  const only = await (await fetch(`${base}/api/posts/failed?platform=tiktok`)).json();
+  assert.deepStrictEqual(only.groups.map((g) => [g.key, g.items.length]), [['inbox', 1]]);
+  assert.match(only.groups[0].fix, /open the TikTok app, tap Inbox/);
   // Try these again (one group), then all.
   let out = await (await fetch(`${base}/api/posts/retry-failed`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ postIds: [login] }) })).json();
   assert.strictEqual(out.retried, 1);
