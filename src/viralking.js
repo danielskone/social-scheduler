@@ -123,20 +123,40 @@ function disconnect() {
 }
 
 // The files, newest first. Liked ones (the heart in ViralKing) come first in each group.
+// ViralKing names its videos only "Full video", "Edited video" or "Scene 1". The project's name
+// (the one on ViralKing's home page) is what tells them apart, so it goes in front.
+const FILE_ONLY = /^(full video|edited video|scene \d+|video|clip)$/i;
+function nameOf(r, projects) {
+  const file = String(r.file_name || '').replace(/\.[a-z0-9]+$/i, '').trim();
+  const title = String(projects.get(r.project_id) || '').replace(/[\s.…]+$/, '').trim();
+  if (!title || !FILE_ONLY.test(file)) return file || title || 'ViralKing file';
+  return /^full video$/i.test(file) ? title : `${title} (${file.toLowerCase()})`;
+}
+
+async function projectTitles() {
+  const res = await call('/rest/v1/projects?select=id,title&limit=1000');
+  if (!res.ok) return new Map();
+  return new Map((await res.json()).map((p) => [p.id, p.title]));
+}
+
+// The files, newest first. Liked ones (the heart in ViralKing) come first in each group.
 async function list() {
-  const res = await call('/rest/v1/assets?select=id,kind,file_name,mime_type,size_bytes,created_at,liked,thumb_path,storage_path&order=created_at.desc&limit=1000');
+  const [res, projects] = await Promise.all([
+    call('/rest/v1/assets?select=id,kind,project_id,file_name,mime_type,size_bytes,created_at,liked,thumb_path,storage_path&order=created_at.desc&limit=1000'),
+    projectTitles().catch(() => new Map()),
+  ]);
   if (!res.ok) throw Object.assign(new Error('ViralKing AI did not send the list of files. Try again in a minute.'), { status: 502 });
   const rows = await res.json();
   const items = rows.filter((r) => r.storage_path && /^(image|video)\//.test(r.mime_type || '')).map((r) => ({
     id: r.id,
     kind: r.kind,
-    name: String(r.file_name || '').replace(/\.[a-z0-9]+$/i, ''),
+    name: nameOf(r, projects),
     type: r.mime_type.startsWith('video') ? 'video' : 'image',
     mime: r.mime_type,
     size: Number(r.size_bytes) || 0,
     liked: Boolean(r.liked),
     at: r.created_at,
-    thumb: Boolean(r.thumb_path),
+    thumb: true, // videos without a ViralKing preview get one made on the Mac
   }));
   items.sort((a, b) => (b.liked - a.liked) || String(b.at).localeCompare(String(a.at)));
   const known = new Set(KINDS.map((k) => k.kind));
@@ -164,21 +184,68 @@ async function download(storagePath) {
   return res;
 }
 
+function ffmpegPath() {
+  try { const p = require('ffmpeg-static'); if (p && fs.existsSync(p)) return p; } catch { /* not installed */ }
+  return 'ffmpeg';
+}
+function ffmpeg(args) {
+  return new Promise((resolve, reject) => {
+    require('child_process').execFile(ffmpegPath(), args, { timeout: 60_000 }, (err, _o, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(-300))) : resolve()));
+  });
+}
+
+// Making a picture from a video takes a moment, so only two are made at once.
+let running = 0;
+const waiting = [];
+async function oneAtATime(fn) {
+  if (running >= 2) await new Promise((r) => waiting.push(r));
+  running++;
+  try { return await fn(); } finally { running--; waiting.shift()?.(); }
+}
+
+// A picture from about one second into the video (or the first frame of a very short one).
+async function videoFrame(storagePath, out) {
+  const tmp = `${out}.part.mp4`;
+  try {
+    const res = await download(storagePath);
+    fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+    for (const at of ['1', '0']) {
+      try {
+        await ffmpeg(['-v', 'error', '-y', '-ss', at, '-i', tmp, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', out]);
+        if (fs.existsSync(out) && fs.statSync(out).size) return true;
+      } catch { /* try the first frame */ }
+    }
+    return false;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+const making = new Map();
 async function thumb(id) {
   if (!safeId(id)) return null;
   const dir = thumbDir();
-  const cached = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(`${id}.`));
+  const cached = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(`${id}.`) && !f.includes('.part'));
   if (cached) return path.join(dir, cached);
-  const a = await asset(id);
-  if (!a) return null;
-  const p = a.thumb_path || (a.mime_type?.startsWith('image') ? a.storage_path : null);
-  if (!p) return null;
-  const res = await download(p);
-  const ext = (path.extname(p).toLowerCase() || '.jpg').replace('.jpeg', '.jpg');
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${id}${ext}`);
-  fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
-  return file;
+  if (making.has(id)) return making.get(id);
+  const job = (async () => {
+    const a = await asset(id);
+    if (!a) return null;
+    fs.mkdirSync(dir, { recursive: true });
+    const p = a.thumb_path || (a.mime_type?.startsWith('image') ? a.storage_path : null);
+    if (p) {
+      const res = await download(p);
+      const ext = (path.extname(p).toLowerCase() || '.jpg').replace('.jpeg', '.jpg');
+      const file = path.join(dir, `${id}${ext}`);
+      fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+      return file;
+    }
+    if (!a.mime_type?.startsWith('video')) return null;
+    const file = path.join(dir, `${id}.jpg`);
+    return (await oneAtATime(() => videoFrame(a.storage_path, file))) ? file : null;
+  })().finally(() => making.delete(id));
+  making.set(id, job);
+  return job;
 }
 
 // The full file, streamed straight through to the browser.
@@ -196,4 +263,4 @@ function status() {
   return { available: true, connected: configured(), email: configured() ? settings().email : '' };
 }
 
-module.exports = { status, configured, connect, disconnect, list, thumb, file, discover, KINDS, _reset: () => { session = null; } };
+module.exports = { nameOf, status, configured, connect, disconnect, list, thumb, file, discover, KINDS, _reset: () => { session = null; } };
