@@ -511,7 +511,7 @@ api.post('/outfit-video', upload.array('files', outfit.MAX_ITEMS), async (req, r
   try {
     const out = await outfit.make({
       files: req.files || [], labels, top: String(req.body.top || '').slice(0, 120),
-      photoSec: req.body.photoSec, aiTag: !/^(0|false|off)$/i.test(String(req.body.aiTag ?? '1')),
+      photoSec: req.body.photoSec, place: req.body.place === 'middle' ? 'middle' : 'edges', aiTag: !/^(0|false|off)$/i.test(String(req.body.aiTag ?? '1')),
     });
     res.json({ ...out, url: `/media/outfit/${out.file}` });
   } catch (err) {

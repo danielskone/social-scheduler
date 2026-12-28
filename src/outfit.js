@@ -44,9 +44,19 @@ const stamp = (s) => {
   return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
 
-// The words on screen. Top line: the whole video (upper part, clear of TikTok's buttons).
-// Outfit labels: in the middle, while that outfit shows. AI tag: small, top left.
-function buildAss({ top, items, total, aiTag }) {
+// Where the words go. "edges" (the default) keeps them off the face and the outfit in
+// full-body shots: the top line just under TikTok's top tabs and the outfit label right below
+// it, both above the head (TikTok's name, caption and buttons cover the bottom and the right).
+// The AI tag then moves to the top right, under TikTok's search button.
+// "middle" is the first layout (top line a quarter down, labels across the middle).
+const PLACES = {
+  edges: { topSize: 58, topV: 250, labelSize: 64, labelAlign: 8, labelV: 322, tagAlign: 9 },
+  middle: { topSize: 66, topV: 520, labelSize: 74, labelAlign: 5, labelV: 0, tagAlign: 7 },
+};
+// The words on screen. Top line: the whole video. Outfit labels: while that outfit shows.
+// AI tag: small, in a top corner.
+function buildAss({ top, items, total, aiTag, place = 'edges' }) {
+  const P = PLACES[place] || PLACES.edges;
   const ev = (style, from, to, text) => `Dialogue: 0,${stamp(from)},${stamp(to)},${style},,0,0,0,,${text}`;
   const lines = [];
   if (assText(top)) lines.push(ev('Top', 0, total, assText(top)));
@@ -61,9 +71,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Top,Inter,66,&H00FFFFFF,&H00FFFFFF,&H64000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,2,8,90,90,520,1
-Style: Label,Inter,74,&H00FFFFFF,&H00FFFFFF,&H64000000,&H00000000,-1,0,0,0,100,100,0,0,1,3.5,2,5,80,80,0,1
-Style: Tag,Inter,40,&H00FFFFFF,&H00FFFFFF,&H78000000,&H00000000,-1,0,0,0,100,100,1,0,1,2,1,7,60,60,230,1
+Style: Top,Inter,${P.topSize},&H00FFFFFF,&H00FFFFFF,&H64000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,2,8,90,90,${P.topV},1
+Style: Label,Inter,${P.labelSize},&H00FFFFFF,&H00FFFFFF,&H64000000,&H00000000,-1,0,0,0,100,100,0,0,1,3.5,2,${P.labelAlign},120,120,${P.labelV},1
+Style: Tag,Inter,40,&H00FFFFFF,&H00FFFFFF,&H78000000,&H00000000,-1,0,0,0,100,100,1,0,1,2,1,${P.tagAlign},60,60,${P.tagAlign === 9 ? 175 : 230},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -82,7 +92,7 @@ function cleanup(now = Date.now()) {
 
 // files: [{ path, mimetype }], labels: [string], top: string, photoSec: number, aiTag: bool.
 // Returns { file (name in media/outfit), seconds }.
-async function make({ files, labels = [], top = '', photoSec = 2, aiTag = true }) {
+async function make({ files, labels = [], top = '', photoSec = 2, aiTag = true, place = 'edges' }) {
   if (!files?.length) throw new Error('Pick at least one photo or video.');
   if (files.length > MAX_ITEMS) throw new Error(`Pick up to ${MAX_ITEMS} photos or videos.`);
   const sec = Math.min(6, Math.max(1, Number(photoSec) || 2));
@@ -108,7 +118,7 @@ async function make({ files, labels = [], top = '', photoSec = 2, aiTag = true }
       items.push({ from: t, to: t + frames / FPS, label: labels[i] || '' });
       t += frames / FPS;
     }
-    const ass = buildAss({ top, items, total: t, aiTag });
+    const ass = buildAss({ top, items, total: t, aiTag, place });
     fs.writeFileSync(path.join(work, 'words.ass'), ass);
     const n = files.length;
     const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
@@ -183,7 +193,7 @@ function cleanPreset(b) {
     preset: {
       name, builtIn: false,
       how: line(b.how, 600), top: line(b.top, 120).replace(/\n/g, ' '),
-      photoSec: Math.min(6, Math.max(1, Number(b.photoSec) || 2)), aiTag: b.aiTag !== false,
+      photoSec: Math.min(6, Math.max(1, Number(b.photoSec) || 2)), aiTag: b.aiTag !== false, place: PLACES[b.place] ? b.place : 'edges',
       labels: [].concat(b.labels || []).slice(0, MAX_ITEMS).map((l) => line(l, 80)),
       prompts: [].concat(b.prompts || []).slice(0, MAX_ITEMS).map((p) => ({ title: line(p?.title, 80), text: line(p?.text, 2000) })).filter((p) => p.text.trim()),
     },
@@ -204,4 +214,4 @@ function deletePreset(name) {
   return after.length < before.length;
 }
 
-module.exports = { make, buildAss, cleanup, MAX_ITEMS, listPresets, savePreset, deletePreset, BUILT_IN };
+module.exports = { PLACES, make, buildAss, cleanup, MAX_ITEMS, listPresets, savePreset, deletePreset, BUILT_IN };

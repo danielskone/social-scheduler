@@ -78,3 +78,14 @@ test('presets: the two ready-made ones are there, your own can be saved, replace
   assert.equal((await fetch(`${base}/api/outfit-presets/Denim%20week`, { method: 'DELETE' })).status, 200);
   assert.equal((await (await fetch(`${base}/api/outfit-presets`)).json()).length, 2);
 });
+
+test('words go above the head by default; "middle" keeps the first layout', () => {
+  const { buildAss } = require('../src/outfit');
+  const style = (ass, name) => ass.split('\n').find((l) => l.startsWith(`Style: ${name},`)).split(',');
+  const edges = buildAss({ top: 'x', items: [], total: 1, aiTag: true });
+  assert.equal(style(edges, 'Label')[18], '8'); // top-center
+  assert.ok(Number(style(edges, 'Label')[21]) < 400);
+  assert.equal(style(edges, 'Tag')[18], '9'); // top right, out of the top line's way
+  const middle = buildAss({ top: 'x', items: [], total: 1, aiTag: true, place: 'middle' });
+  assert.equal(style(middle, 'Label')[18], '5');
+});
