@@ -72,6 +72,7 @@
       <p class="muted">Pick a photo or short clip for each outfit, in order. Each photo shows for a moment with a slow zoom. Clips keep their length (up to 15 seconds). Add a sound in the TikTok app before you post.</p>
       <label class="field"><span><b>1</b> Photos or clips of each outfit</span>
         <input type="file" id="of-files" class="big-file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime"></label>
+      <button type="button" class="btn vk-open-inline" id="of-vk">👑 Pick from ViralKing AI</button>
       <div class="of-list" id="of-list">${picked.map((p, i) => `
         <div class="of-item">
           ${p.file.type.startsWith('video') ? `<video src="${p.url}" muted playsinline></video>` : `<img src="${p.url}" alt="">`}
@@ -102,6 +103,12 @@
       remember(); draw();
     };
     dlg.querySelector('#of-cancel').onclick = () => dlg.close();
+    dlg.querySelector('#of-vk').onclick = async () => {
+      remember();
+      const files = window.viralKingPick ? await window.viralKingPick({ multiple: true }) : [];
+      for (const file of files) picked.push({ file, url: URL.createObjectURL(file), label: preset?.labels?.[picked.length] || '' });
+      draw();
+    };
     dlg.querySelector('#of-make').onclick = make;
     dlg.querySelector('#of-preset').onchange = (e) => usePreset(e.target.value);
     dlg.querySelector('#of-save').onclick = savePreset;
