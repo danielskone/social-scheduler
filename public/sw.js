@@ -1,7 +1,7 @@
 // Keeps Viral Post quick and usable on the phone with a weak signal: the page itself always comes
 // fresh from the Mac (so updates show on the first load), with the saved copy as a fallback; previews are kept; data always comes fresh from the Mac
 // (or, if the signal is gone, the last copy is shown).
-const SHELL = 'vp-shell-v3';
+const SHELL = 'vp-shell-v4';
 const PICS = 'vp-pics-v1';
 const DATA = 'vp-data-v1';
 const SHELL_FILES = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
@@ -20,7 +20,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/login') || url.pathname.startsWith('/media/') || url.pathname.startsWith('/clipfile/')) return;
+  if (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/login') || url.pathname.startsWith('/media/') || url.pathname.startsWith('/clipfile/') || url.pathname.startsWith('/api/viralking/')) return;
 
   // Previews never change: keep them.
   if (url.pathname.startsWith('/thumb/')) {

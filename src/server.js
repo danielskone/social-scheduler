@@ -7,6 +7,7 @@ const look = require('./look');
 const fit = require('./fit');
 const gif = require('./gif');
 const outfit = require('./outfit');
+const viralking = require('./viralking');
 const os = require('os');
 const config = require('./config');
 const db = require('./db');
@@ -451,6 +452,45 @@ async function gifToVideo(req) {
   Object.assign(req.file, { path: dest, filename, mimetype: 'video/mp4', size: fs.statSync(dest).size });
   return null;
 }
+
+// ViralKing AI (Daniel's own AI video app): pick its avatars, products and videos here.
+const vkError = (res, err) => {
+  if (!err.status) console.error('[viralking]', err.message);
+  res.status(err.status || 502).json({ error: err.status ? err.message : 'ViralKing AI did not answer. Try again in a minute.' });
+};
+api.get('/viralking/status', (req, res) => res.json(viralking.status()));
+api.post('/viralking/connect', async (req, res) => {
+  try { res.json(await viralking.connect(req.body?.email, req.body?.password)); } catch (err) { vkError(res, err); }
+});
+api.post('/viralking/disconnect', (req, res) => {
+  if (!viralking.status().available) return res.status(403).json({ error: 'Not available here.' });
+  viralking.disconnect();
+  res.json({ ok: true });
+});
+api.get('/viralking/media', async (req, res) => {
+  if (!viralking.configured()) return res.status(409).json({ error: 'Connect ViralKing AI first.' });
+  try { res.json({ groups: await viralking.list() }); } catch (err) { vkError(res, err); }
+});
+api.get('/viralking/thumb/:id', async (req, res) => {
+  if (!viralking.configured()) return res.status(409).end();
+  try {
+    const file = await viralking.thumb(req.params.id);
+    if (!file) return res.status(404).end();
+    res.set('Cache-Control', 'private, max-age=86400').sendFile(file);
+  } catch (err) { vkError(res, err); }
+});
+api.get('/viralking/file/:id', async (req, res) => {
+  if (!viralking.configured()) return res.status(409).json({ error: 'Connect ViralKing AI first.' });
+  try {
+    const out = await viralking.file(req.params.id);
+    if (!out) return res.status(404).json({ error: 'That file is not in ViralKing AI anymore.' });
+    res.set('Content-Type', out.mime);
+    res.set('X-File-Name', encodeURIComponent(out.name));
+    const len = out.res.headers.get('content-length');
+    if (len) res.set('Content-Length', len);
+    require('stream').Readable.fromWeb(out.res.body).pipe(res);
+  } catch (err) { vkError(res, err); }
+});
 
 // Outfit video presets: ready-made ones plus your own saved ones.
 api.get('/outfit-presets', (req, res) => res.json(outfit.listPresets()));
