@@ -22,6 +22,7 @@
       dlg.dataset.top = preset.top || '';
       dlg.dataset.sec = String(preset.photoSec || 2);
       dlg.dataset.ai = preset.aiTag === false ? '0' : '1';
+      dlg.dataset.place = preset.place === 'middle' ? 'middle' : 'edges';
       picked.forEach((p, i) => { p.label = preset.labels?.[i] ?? p.label; });
     }
     draw();
@@ -42,7 +43,7 @@
     const name = (prompt('Name for this preset:', preset && !preset.builtIn ? preset.name : '') || '').trim();
     if (!name) return;
     const body = {
-      name, how: preset?.how || '', top: dlg.dataset.top || '', photoSec: Number(dlg.dataset.sec || 2), aiTag: dlg.dataset.ai !== '0',
+      name, how: preset?.how || '', top: dlg.dataset.top || '', photoSec: Number(dlg.dataset.sec || 2), aiTag: dlg.dataset.ai !== '0', place: dlg.dataset.place === 'middle' ? 'middle' : 'edges',
       labels: picked.length ? picked.map((p) => p.label) : (preset?.labels || []), prompts: preset?.prompts || [],
     };
     const res = await fetch('/api/outfit-presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -90,6 +91,8 @@
         <input type="text" id="of-top" maxlength="120" placeholder="finally found the coziest fall set" value="${escH(dlg.dataset.top || '')}"></label>
       <label class="field"><span><b>3</b> How long each photo shows</span>
         <select id="of-sec">${[1.5, 2, 2.5, 3, 4].map((s) => `<option value="${s}"${String(s) === (dlg.dataset.sec || '2') ? ' selected' : ''}>${s} seconds</option>`).join('')}</select></label>
+      <label class="field"><span><b>4</b> Where the words go</span>
+        <select id="of-place"><option value="edges"${dlg.dataset.place !== 'middle' ? ' selected' : ''}>At the top, above her head (keeps face and outfit clear)</option><option value="middle"${dlg.dataset.place === 'middle' ? ' selected' : ''}>Across the middle</option></select></label>
       <label class="check"><input type="checkbox" id="of-ai"${dlg.dataset.ai !== '0' ? ' checked' : ''}> <span><b>Show "AI-generated" in the corner</b> <small class="muted">Keep this on for Trinity and other AI videos.</small></span></label>
       <p class="of-msg" id="of-msg" aria-live="polite">${escH(msg)}</p>
       <div class="row end">
@@ -134,6 +137,7 @@
     const top = dlg.querySelector('#of-top'); if (top) dlg.dataset.top = top.value;
     const sec = dlg.querySelector('#of-sec'); if (sec) dlg.dataset.sec = sec.value;
     const ai = dlg.querySelector('#of-ai'); if (ai) dlg.dataset.ai = ai.checked ? '1' : '0';
+    const pl = dlg.querySelector('#of-place'); if (pl) dlg.dataset.place = pl.value;
   }
 
   async function make() {
@@ -147,6 +151,7 @@
     fd.set('top', dlg.dataset.top || '');
     fd.set('photoSec', dlg.dataset.sec || '2');
     fd.set('aiTag', dlg.dataset.ai === '0' ? '0' : '1');
+    fd.set('place', dlg.dataset.place === 'middle' ? 'middle' : 'edges');
     try {
       const res = await fetch('/api/outfit-video', { method: 'POST', body: fd });
       const out = await res.json().catch(() => ({}));
