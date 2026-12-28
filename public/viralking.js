@@ -71,8 +71,9 @@
       <div class="vk-tabs" role="tablist">${shown.map((x) => `<button type="button" role="tab" class="vk-tab${x.kind === tab ? ' on' : ''}" data-tab="${x.kind}">${escH(x.label)} <small>${x.items.length}</small></button>`).join('')}</div>
       <div class="vk-grid">${g ? g.items.map((i) => `
         <button type="button" class="vk-item${chosen.has(i.id) ? ' on' : ''}" data-id="${i.id}" title="${escH(i.name)}">
-          ${i.thumb || i.type === 'image' ? `<img loading="lazy" src="/api/viralking/thumb/${i.id}" alt="">` : '<span class="vk-novid">▶</span>'}
-          ${i.type === 'video' ? '<span class="vk-badge">Video</span>' : ''}${i.liked ? '<span class="vk-heart">♥</span>' : ''}
+          <span class="vk-novid">${i.type === 'video' ? '▶' : ''}</span>
+          ${i.thumb || i.type === 'image' ? `<img loading="lazy" src="/api/viralking/thumb/${i.id}" alt="" onerror="this.remove()">` : ''}
+          ${i.type === 'video' ? '<span class="vk-badge">▶ Video</span>' : ''}${i.liked ? '<span class="vk-heart">♥</span>' : ''}
           <span class="vk-check">✓</span>
           <span class="vk-name">${escH(i.name)}</span>
         </button>`).join('') : `<p class="muted">${search ? 'Nothing with that name.' : 'Nothing here yet. Make something in ViralKing AI first.'}</p>`}</div>

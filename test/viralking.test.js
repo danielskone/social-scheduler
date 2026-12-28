@@ -10,9 +10,15 @@ const http = require('node:http');
 const USER = '11111111-2222-3333-4444-555555555555';
 const TRINITY = 'aaaaaaaa-0000-0000-0000-000000000001';
 const CLIP = 'aaaaaaaa-0000-0000-0000-000000000002';
+const SCENE = 'aaaaaaaa-0000-0000-0000-000000000003';
+const PROJ = 'bbbbbbbb-0000-0000-0000-000000000001';
+let mp4 = Buffer.alloc(0);
 let fake, fakeUrl, server, base, envFile, signIns = 0;
 
 test.before(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vk-mp4-'));
+  require('node:child_process').execFileSync(require('ffmpeg-static'), ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=320x568:r=30:d=2', '-pix_fmt', 'yuv420p', path.join(dir, 's.mp4')]);
+  mp4 = fs.readFileSync(path.join(dir, 's.mp4'));
   fake = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
@@ -31,15 +37,18 @@ test.before(async () => {
       return;
     }
     if (req.headers.authorization !== 'Bearer TOKEN') return send(401, { message: 'bad jwt' });
+    if (u.pathname === '/rest/v1/projects') return send(200, [{ id: PROJ, title: 'Navy lounge set fitting room try-on' }]);
     if (u.pathname === '/rest/v1/assets') {
       const rows = [
         { id: CLIP, kind: 'export', file_name: 'Navy set.mp4', mime_type: 'video/mp4', size_bytes: 5, created_at: '2026-12-24T00:00:00Z', liked: false, thumb_path: `${USER}/library/thumbs/c.jpg`, storage_path: `${USER}/exports/c.mp4` },
+        { id: SCENE, kind: 'generated_clip', project_id: PROJ, file_name: 'Scene 2.mp4', mime_type: 'video/mp4', size_bytes: 9, created_at: '2026-12-25T00:00:00Z', liked: false, thumb_path: null, storage_path: `${USER}/gen/s.mp4` },
         { id: TRINITY, kind: 'avatar', file_name: 'Trinity.jpg', mime_type: 'image/jpeg', size_bytes: 4, created_at: '2026-12-23T00:00:00Z', liked: true, thumb_path: null, storage_path: `${USER}/library/t.jpg` },
       ];
       const id = (u.searchParams.get('id') || '').replace('eq.', '');
       return send(200, id ? rows.filter((r) => r.id === id) : rows);
     }
     const files = { [`/storage/v1/object/authenticated/media/${USER}/library/t.jpg`]: 'JPEG', [`/storage/v1/object/authenticated/media/${USER}/exports/c.mp4`]: 'MP4XX', [`/storage/v1/object/authenticated/media/${USER}/library/thumbs/c.jpg`]: 'THUMB' };
+    files[`/storage/v1/object/authenticated/media/${USER}/gen/s.mp4`] = mp4;
     if (files[u.pathname]) return send(200, files[u.pathname], 'application/octet-stream');
     send(404, { message: 'not found' });
   }).listen(0);
@@ -80,8 +89,9 @@ test('connect saves the login in .env, then lists avatars first with liked ones 
   assert.match(env, /^VIRALKING_PASSWORD=right-pass$/m);
   assert.equal((await (await fetch(`${base}/api/viralking/status`)).json()).connected, true);
   const { groups } = await (await fetch(`${base}/api/viralking/media`)).json();
-  assert.deepEqual(groups.map((g) => g.label), ['Avatars', 'Finished videos']);
-  assert.deepEqual(groups[0].items[0], { id: TRINITY, kind: 'avatar', name: 'Trinity', type: 'image', mime: 'image/jpeg', size: 4, liked: true, at: '2026-12-23T00:00:00Z', thumb: false });
+  assert.deepEqual(groups.map((g) => g.label), ['Avatars', 'Finished videos', 'Scenes']);
+  assert.equal(groups[2].items[0].name, 'Navy lounge set fitting room try-on (scene 2)');
+  assert.deepEqual(groups[0].items[0], { id: TRINITY, kind: 'avatar', name: 'Trinity', type: 'image', mime: 'image/jpeg', size: 4, liked: true, at: '2026-12-23T00:00:00Z', thumb: true });
   assert.equal(groups[1].items[0].type, 'video');
   assert.ok(signIns <= 2, 'signs in once and reuses it');
 });
@@ -96,6 +106,10 @@ test('previews and full files come through; bad ids are refused', async () => {
   assert.equal(f.headers.get('content-type'), 'video/mp4');
   assert.equal(decodeURIComponent(f.headers.get('x-file-name')), 'Navy set.mp4');
   assert.equal(await f.text(), 'MP4XX');
+  const frame = await fetch(`${base}/api/viralking/thumb/${SCENE}`);
+  assert.equal(frame.status, 200);
+  const jpg = Buffer.from(await frame.arrayBuffer());
+  assert.equal(jpg.subarray(0, 2).toString('hex'), 'ffd8', 'a JPEG picture made from the video');
   assert.equal((await fetch(`${base}/api/viralking/file/..%2F..%2Fetc`)).status, 404);
   assert.equal((await fetch(`${base}/api/viralking/file/aaaaaaaa-0000-0000-0000-00000000dead`)).status, 404);
 });
@@ -104,4 +118,13 @@ test('sign out removes the password from .env', async () => {
   assert.equal((await post('/api/viralking/disconnect', {})).status, 200);
   assert.match(fs.readFileSync(envFile, 'utf8'), /^VIRALKING_PASSWORD=$/m);
   assert.equal((await (await fetch(`${base}/api/viralking/status`)).json()).connected, false);
+});
+
+test('video names: the project name tells "Full video" and "Scene 1" apart', () => {
+  const { nameOf } = require('../src/viralking');
+  const p = new Map([['x', 'Black knit set at-home …']]);
+  assert.equal(nameOf({ file_name: 'Full video.mp4', project_id: 'x' }, p), 'Black knit set at-home');
+  assert.equal(nameOf({ file_name: 'Edited video.mp4', project_id: 'x' }, p), 'Black knit set at-home (edited video)');
+  assert.equal(nameOf({ file_name: 'Trinity.jpg', project_id: 'x' }, p), 'Trinity');
+  assert.equal(nameOf({ file_name: 'Full video.mp4', project_id: null }, p), 'Full video');
 });
