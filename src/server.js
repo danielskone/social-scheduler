@@ -32,6 +32,7 @@ const clipper = require('./clipper');
 const compression = require('compression');
 const { thumbFor } = require('./thumbs');
 const apps = require('./apps');
+const repeats = require('./repeats');
 
 const app = express();
 const appsOn = apps.enabledApps();
@@ -360,11 +361,13 @@ function errText(err) {
 
 function saveAccounts(accounts) {
   const upsert = db.prepare(`
-    INSERT INTO accounts (platform, external_id, name, username, picture_url, access_token)
-    VALUES (@platform, @external_id, @name, @username, @picture_url, @access_token)
+    INSERT INTO accounts (platform, external_id, name, username, picture_url, access_token, connected_at)
+    VALUES (@platform, @external_id, @name, @username, @picture_url, @access_token, datetime('now'))
     ON CONFLICT(platform, external_id) DO UPDATE SET
-      name=excluded.name, username=excluded.username, picture_url=excluded.picture_url, access_token=excluded.access_token`);
+      name=excluded.name, username=excluded.username, picture_url=excluded.picture_url, access_token=excluded.access_token, connected_at=excluded.connected_at`);
   db.transaction((list) => list.forEach((a) => upsert.run(a)))(accounts);
+  // A fresh connection: the account check (green/red light) looks again in a moment.
+  setTimeout(() => require('./health').checkAll().catch(() => {}), 2000).unref();
 }
 
 // ---------- API ----------
@@ -584,12 +587,31 @@ api.post('/posts', upload.single('media'), async (req, res) => {
     if (clipFile) fs.rmSync(path.join(config.mediaDir, clipFile), { force: true });
     return res.status(400).json({ error });
   }
+  // No duplicates: the same video already on one of these accounts within 21 days? Ask first.
+  let mediaHash = null;
+  const mediaName = req.file?.filename || clipFile;
+  if (mediaName) mediaHash = await repeats.hashOfMediaFile(mediaName);
+  if (mediaHash && !/^(1|true|yes)$/i.test(String(req.body.allowRepeat || ''))) {
+    const found = [];
+    for (const t of times) found.push(...await repeats.findRepeats({ hash: mediaHash, accountIds, at: t }));
+    if (found.length) {
+      if (req.file) fs.rmSync(req.file.path, { force: true });
+      if (clipFile) fs.rmSync(path.join(config.mediaDir, clipFile), { force: true });
+      const names = new Map(db.prepare('SELECT id, name, platform FROM accounts').all().map((a) => [a.id, a]));
+      return res.status(409).json({
+        repeat: true,
+        error: `This video is already ${found.some((f) => f.status === 'published') ? 'posted or scheduled' : 'scheduled'} on the same account within ${repeats.WINDOW_DAYS} days.`,
+        repeats: found.map((f) => ({ ...f, account: names.get(f.accountId)?.name, platform: names.get(f.accountId)?.platform })),
+      });
+    }
+  }
   if (tt.settings) tiktok.saveDefaults(tt.settings);
   const ids = db.transaction(() => times.map((when) => {
     const { lastInsertRowid } = db.prepare('INSERT INTO posts (caption, media_file, media_type, scheduled_at, title, look, remove_text, clip_id) VALUES (?,?,?,?,?,?,?,?)')
       .run(caption, req.file?.filename || clipFile || null, mediaType, new Date(when).toISOString(), (req.body.title || '').trim() || null,
         mediaType ? lk.look : null, mediaType ? lk.removeText : 0, clipFile ? Number(req.body.clipId) : null);
     if (tt.settings) db.prepare('UPDATE posts SET tiktok=? WHERE id=?').run(JSON.stringify(tt.settings), lastInsertRowid);
+    if (mediaHash) db.prepare('UPDATE posts SET media_hash=? WHERE id=?').run(mediaHash, lastInsertRowid);
     db.prepare('UPDATE posts SET fit=? WHERE id=?').run(/^(0|false|off)$/i.test(String(req.body.fit ?? '1')) ? 0 : 1, lastInsertRowid);
     const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
     accountIds.forEach((a) => ins.run(lastInsertRowid, a));
@@ -751,6 +773,7 @@ function errorHelp(platform, error) {
   if (/permission|\(#10\)|\(#200\)|scope|not authorized|does not have|requires/.test(e)) return { key: 'perm', why: `${name} has not given Viral Post permission for this.`, fix: 'Open Accounts and tap Reconnect, and say yes to every permission it asks for.' };
   if (/aspect|ratio|resolution|duration|too long|too short|format|codec|unsupported|media|2207|video|image|photo|file/.test(e) && !/not found|missing|enoent/.test(e)) return { key: 'media', why: `${name} did not accept the photo or video.`, fix: 'Open the post, tick Fit each app if you see it, or use a different file. Then tap Try again.' };
   if (/enoent|not found|missing|no such file|404/.test(e)) return { key: 'file', why: 'The photo or video file is missing.', fix: 'Open the post and add the file again, or delete the post.' };
+  if (/^missed:/.test(e)) return { key: 'missed', why: 'Missed while the iMac was asleep or Viral Post was closed. You chose not to send it late.', fix: 'Nothing to do. If you want it out after all, tap Try these again, or drag it to a new time in the Calendar.' };
   if (/restarted|timeout|timed out|econn|network|fetch failed|socket|503|502|500|unknown error|temporar/.test(e)) return { key: 'net', why: 'The internet or the app had a hiccup while posting.', fix: 'Tap Try all again. Check first that it did not post already.' };
   return { key: 'other', why: `${name} said no.`, fix: 'Read the message under it. Tap Try again, or send me a picture of it.' };
 }
@@ -807,6 +830,8 @@ api.patch('/posts/:id', (req, res) => {
   if (scheduledAt !== undefined && isNaN(Date.parse(scheduledAt))) return res.status(400).json({ error: 'Invalid date.' });
   db.prepare('UPDATE posts SET caption=COALESCE(?, caption), scheduled_at=COALESCE(?, scheduled_at) WHERE id=?')
     .run(caption ?? null, scheduledAt ? new Date(scheduledAt).toISOString() : null, post.id);
+  // A missed post moved to a new time is no longer "missed": it goes at the new time.
+  if (scheduledAt) db.prepare("UPDATE post_targets SET held_at=NULL, retry_at=NULL WHERE post_id=? AND status='scheduled' AND held_at IS NOT NULL").run(post.id);
   if (title !== undefined) db.prepare('UPDATE posts SET title=? WHERE id=?').run(String(title).trim() || null, post.id);
   if ((req.body.look !== undefined || req.body.removeText !== undefined) && post.media_type) {
     const lk = look.pick(req.body.look ?? post.look ?? 'off', req.body.removeText ?? post.remove_text);
@@ -836,9 +861,9 @@ api.post('/posts/:id/duplicate', (req, res) => {
   }
   if (!post.targets.length) return res.status(400).json({ error: 'This post has no accounts to copy.' });
   const id = db.transaction(() => {
-    const { lastInsertRowid } = db.prepare(`INSERT INTO posts (caption, media_file, media_type, scheduled_at, media_source_url, title, look, remove_text, tiktok)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(post.caption, post.media_file, post.media_type, at.toISOString(), post.media_source_url ?? null,
-      post.title ?? null, post.look ?? null, post.remove_text ? 1 : 0, post.tiktok ?? null);
+    const { lastInsertRowid } = db.prepare(`INSERT INTO posts (caption, media_file, media_type, scheduled_at, media_source_url, title, look, remove_text, tiktok, ai, media_hash)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(post.caption, post.media_file, post.media_type, at.toISOString(), post.media_source_url ?? null,
+      post.title ?? null, post.look ?? null, post.remove_text ? 1 : 0, post.tiktok ?? null, post.ai ?? null, post.media_hash ?? null);
     const ins = db.prepare('INSERT INTO post_targets (post_id, account_id) VALUES (?,?)');
     [...new Set(post.targets.map((t) => t.account_id))].forEach((a) => ins.run(lastInsertRowid, a));
     return lastInsertRowid;
@@ -928,6 +953,60 @@ api.post('/import', bundleUpload.single('bundle'), (req, res) => {
   if (result.error) return res.status(400).json(result);
   scheduler.publishDue().catch(() => {});
   res.json(result);
+});
+
+// ---------- Bulk import from the Trinity folder (only on the Mac itself) ----------
+const folderImport = require('./folderimport');
+const { onThisMac, onlyOnThisMac } = require('./localonly');
+api.get('/folder-import/status', (req, res) => {
+  if (!onThisMac(req)) return res.json({ available: false });
+  res.json({ available: true, folder: folderImport.folder(), csv: folderImport.CSV_NAME });
+});
+api.post('/folder-import/preview', onlyOnThisMac, async (req, res, next) => {
+  try { res.json(await folderImport.preview()); } catch (err) { next(err); }
+});
+api.post('/folder-import/approve', onlyOnThisMac, async (req, res, next) => {
+  try {
+    const r = await folderImport.approve({ token: String(req.body?.token || ''), skipRepeats: Boolean(req.body?.skipRepeats) });
+    if (r.error) return res.status(r.changed ? 409 : 400).json(r);
+    res.json(r);
+  } catch (err) { next(err); }
+});
+
+// ---------- Missed posts (the Mac was asleep or the app was closed) ----------
+const missed = require('./missed');
+api.get('/missed', (req, res) => res.json({ items: missed.list() }));
+api.post('/missed/send', (req, res) => {
+  const out = missed.send(Array.isArray(req.body?.targetIds) ? req.body.targetIds : null);
+  scheduler.publishDue().catch(() => {});
+  res.json(out);
+});
+api.post('/missed/skip', (req, res) => res.json(missed.skip(Array.isArray(req.body?.targetIds) ? req.body.targetIds : null)));
+
+// ---------- Account check: green / yellow / red light per account ----------
+const health = require('./health');
+api.get('/accounts/health', (req, res) => res.json({ accounts: health.list() }));
+api.post('/accounts/health/check', async (req, res, next) => {
+  try { res.json({ accounts: await health.checkAll() }); } catch (err) { next(err); }
+});
+
+// ---------- Results: every post, with its status, live link, error and numbers ----------
+api.get('/results', (req, res) => {
+  const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+  const since = new Date(Date.now() - days * 864e5).toISOString();
+  const until = new Date(Date.now() + 90 * 864e5).toISOString();
+  const status = ['scheduled', 'published', 'failed', 'publishing', 'missed'].includes(req.query.status) ? req.query.status : null;
+  const rows = db.prepare(`
+    SELECT t.id AS target_id, t.post_id, t.status, t.held_at, t.permalink, t.error, t.published_at, t.views, t.likes, t.comments, t.shares,
+           t.stats_updated_at, t.retry_at, p.scheduled_at, p.caption, p.title, p.media_file, p.media_type, p.media_source_url, p.ai,
+           a.platform, a.name AS account_name, a.username
+    FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN accounts a ON a.id=t.account_id
+    WHERE p.scheduled_at >= ? AND p.scheduled_at <= ? AND (? IS NULL OR a.platform = ?)
+    ORDER BY p.scheduled_at DESC, t.id`).all(since, until, req.query.platform || null, req.query.platform || null)
+    .map((r) => ({ ...r, status: r.held_at && r.status === 'scheduled' ? 'missed' : r.status, ai: Boolean(r.ai), ...mediaUrls(r) }));
+  const counts = { all: rows.length };
+  rows.forEach((r) => { counts[r.status] = (counts[r.status] || 0) + 1; });
+  res.json({ days, items: rows.filter((r) => !status || r.status === status), counts });
 });
 
 api.get('/analytics', (req, res) => {

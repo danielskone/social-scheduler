@@ -57,7 +57,7 @@ async function publishDue(now = new Date()) {
       FROM post_targets t
       JOIN posts p ON p.id = t.post_id
       JOIN accounts a ON a.id = t.account_id
-      WHERE t.status = 'scheduled' AND p.scheduled_at <= ? AND (t.retry_at IS NULL OR t.retry_at <= ?)
+      WHERE t.status = 'scheduled' AND t.held_at IS NULL AND p.scheduled_at <= ? AND (t.retry_at IS NULL OR t.retry_at <= ?)
       ORDER BY p.scheduled_at`).all(now.toISOString(), now.toISOString());
     const results = [];
     const tiktokFull = new Map(); // account id -> TikTok's "come back later" error, for this run
@@ -156,7 +156,7 @@ async function headsUp(now = new Date()) {
     SELECT t.id AS target_id, p.id AS post_id, p.caption, p.scheduled_at, p.media_file, p.media_source_url,
            a.id AS account_id, a.platform, a.access_token, a.name AS account_name
     FROM post_targets t JOIN posts p ON p.id = t.post_id JOIN accounts a ON a.id = t.account_id
-    WHERE t.status = 'scheduled' AND p.scheduled_at <= ? ORDER BY p.scheduled_at`).all(soon);
+    WHERE t.status = 'scheduled' AND t.held_at IS NULL AND p.scheduled_at <= ? ORDER BY p.scheduled_at`).all(soon);
   const tokenOk = new Map();
   const problems = [];
   for (const r of rows) {
@@ -241,7 +241,14 @@ function start() {
   // A post left "publishing" after a crash may or may not have gone out, so flag it
   // rather than retrying and risking a double post.
   db.prepare(`UPDATE post_targets SET status='failed', error='App restarted while publishing. Check the platform, then retry if it did not post.' WHERE status='publishing'`).run();
-  cron.schedule('* * * * *', () => publishDue().catch((e) => console.error(e)));
+  // Missed posts (Mac asleep / app closed at their time) wait for your OK first; see missed.js.
+  cron.schedule('* * * * *', () => {
+    try { require('./missed').tick(); } catch (e) { console.error('[missed]', e.message); }
+    publishDue().catch((e) => console.error(e));
+  });
+  // Account check: a green or red light per account, and a phone warning before a sign-in runs out.
+  cron.schedule('37 */6 * * *', () => require('./health').checkAll({ alert: true }).catch((e) => console.error('[health]', e.message)));
+  setTimeout(() => require('./health').checkAll({ alert: true }).catch(() => {}), 90e3).unref();
   cron.schedule('*/2 * * * *', () => media.prefetch().then(() => thumbs.warm(db)).catch((e) => console.error(e)));
   // Hollywood look: make the finished photos and videos for upcoming posts ahead of time.
   cron.schedule('* * * * *', () => look.work().catch((e) => console.error(e)));

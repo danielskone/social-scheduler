@@ -166,6 +166,10 @@ async function fileBlob(file) {
   return new Blob([buf]);
 }
 
+// "AI info" label: posts marked as made with AI (bulk import "AI label: yes") tell Meta so,
+// on Instagram (photos, reels) and Facebook Reels: is_ai_generated, Meta's self-disclosure flag.
+const aiInfo = (post) => (post.ai ? { is_ai_generated: 'true' } : {});
+
 async function publishFacebook(account, post) {
   const token = account.access_token;
   let result;
@@ -227,7 +231,7 @@ async function publishFacebookReel(account, post) {
     throw new GraphError(`Facebook didn't accept the reel upload: ${err.message || `HTTP ${res.status}`}`, { code: err.code });
   }
   const done = await call('POST', `${pageId}/video_reels`, {
-    upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description: post.caption, access_token: token,
+    upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description: post.caption, ...aiInfo(post), access_token: token,
   });
   if (done.success === false) throw new GraphError('Facebook did not publish the reel.');
   return { id: done.post_id || start.video_id };
@@ -264,7 +268,7 @@ async function hostOnFacebook(token, file) {
 // from this Mac either.
 async function uploadReel(account, post) {
   const token = account.access_token;
-  const container = await call('POST', `${account.external_id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption: post.caption, access_token: token });
+  const container = await call('POST', `${account.external_id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption: post.caption, ...aiInfo(post), access_token: token });
   const buf = await fs.promises.readFile(path.join(config.mediaDir, post.media_file));
   const uri = container.uri || `${config.igUploadBase}/ig-api-upload/${config.graphVersion}/${container.id}`;
   let res;
@@ -296,14 +300,14 @@ async function publishInstagram(account, post, { pollMs = 5000, maxPolls = 60 } 
       console.error(`[instagram] couldn't stage the photo on Facebook (${e.message}); using this Mac's link instead`);
       imageUrl = await macLink(post.media_file);
     }
-    container = await call('POST', `${account.external_id}/media`, { caption: post.caption, image_url: imageUrl, access_token: token });
+    container = await call('POST', `${account.external_id}/media`, { caption: post.caption, image_url: imageUrl, ...aiInfo(post), access_token: token });
   } else {
     try {
       container = await uploadReel(account, post);
     } catch (e) {
       if (e.code === 190 || e.code === 10 || (e.code >= 200 && e.code < 300)) throw e;
       console.error(`[instagram] direct video upload failed (${e.message}); using this Mac's link instead`);
-      container = await call('POST', `${account.external_id}/media`, { caption: post.caption, media_type: 'REELS', video_url: await macLink(post.media_file), access_token: token });
+      container = await call('POST', `${account.external_id}/media`, { caption: post.caption, media_type: 'REELS', video_url: await macLink(post.media_file), ...aiInfo(post), access_token: token });
     }
   }
 
@@ -350,6 +354,23 @@ async function tokenWorks(account) {
     // Only a clear "signed out / no permission" answer counts; a network blip isn't a problem.
     return { ok: !(e.code === 190 || e.code === 10 || (e.code >= 200 && e.code < 300)), error: e.message };
   }
+}
+
+// Account check (green/red light): asks Facebook whether this account's sign-in still works and
+// when it runs out. Page sign-ins usually never expire, but their "data access" runs out about
+// 90 days after you last connected; then you have to Reconnect. The sign-in itself is never shown.
+async function tokenInfo(account) {
+  if (!config.metaAppId || !config.metaAppSecret) {
+    const w = await tokenWorks(account);
+    return { valid: w.ok, error: w.ok ? null : w.error, expiresAt: null };
+  }
+  const d = (await call('GET', 'debug_token', { input_token: account.access_token, access_token: `${config.metaAppId}|${config.metaAppSecret}` })).data || {};
+  const secs = [d.expires_at, d.data_access_expires_at].map(Number).filter((n) => n > 0);
+  return {
+    valid: Boolean(d.is_valid),
+    error: d.is_valid ? null : (d.error && d.error.message) || 'Facebook says this sign-in no longer works.',
+    expiresAt: secs.length ? new Date(Math.min(...secs) * 1000).toISOString() : null,
+  };
 }
 
 // ---------- Stats ----------
@@ -469,6 +490,7 @@ module.exports = {
   publishFacebook,
   publishInstagram,
   tokenWorks,
+  tokenInfo,
   facebookPostStats,
   instagramPostStats,
   facebookComments,

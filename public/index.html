@@ -25,6 +25,7 @@
       <a href="#calendar" data-view="calendar"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span><span>Calendar</span></a>
       <a href="#compose" data-view="compose"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span><span>New post</span></a>
       <a href="#analytics" data-view="analytics"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 20V12M10 20V6M15 20v-9M20 20V9"/></svg></span><span>Analytics</span></a>
+      <a href="#results" data-view="results"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/><circle cx="19" cy="18" r="1.6"/></svg></span><span>Results</span></a>
       <a href="#accounts" data-view="accounts"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg></span><span>Accounts</span></a>
     </nav>
     <div class="app-switch" id="app-switch" hidden></div>
@@ -440,6 +441,12 @@
       </div>
     </section>
 
+    <!-- Results: every post with its status, live link, error and numbers -->
+    <section id="view-results" class="view" hidden>
+      <header class="view-head"><h1>Results</h1></header>
+      <div id="results-body"></div>
+    </section>
+
     <!-- Accounts -->
     <section id="view-accounts" class="view" hidden>
       <header class="view-head">
@@ -487,6 +494,7 @@
   <script src="/crm.js"></script>
   <script src="/aicheck.js"></script>
   <script src="/app.js"></script>
+  <script src="/safeguards.js"></script>
   <script src="/fill.js"></script>
   <script src="/outfit.js"></script>
   <script src="/viralking.js"></script>
