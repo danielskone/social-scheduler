@@ -41,7 +41,7 @@ function quietForPosts(db, now = Date.now()) {
   const stale = new Date(now - 2 * 3600e3).toISOString();
   const busy = db.prepare(`SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id
     WHERE t.status='publishing'
-       OR (t.status='scheduled' AND p.scheduled_at <= ? AND COALESCE(t.retry_at, p.scheduled_at) <= ? AND COALESCE(t.retry_at, p.scheduled_at) >= ?)
+       OR (t.status='scheduled' AND t.held_at IS NULL AND p.scheduled_at <= ? AND COALESCE(t.retry_at, p.scheduled_at) <= ? AND COALESCE(t.retry_at, p.scheduled_at) >= ?)
     LIMIT 1`).get(soon, soon, stale);
   return !busy;
 }

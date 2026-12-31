@@ -90,6 +90,34 @@ if (!db.prepare('PRAGMA table_info(accounts)').all().some((c) => c.name === 'ai'
   db.exec('ALTER TABLE accounts ADD COLUMN ai INTEGER NOT NULL DEFAULT 0');
 }
 
+// Added later (bulk import and posting safeguards, 2026-12-31):
+// posts.ai: this post is made with AI, so each app gets its own "AI info" label when it posts.
+// posts.media_hash: a fingerprint of the video/photo, to warn about the same video twice in 21 days.
+// post_targets.held_at: the Mac was asleep or the app was closed at posting time; this one waits
+//   for your OK before it goes out late (see src/missed.js).
+// accounts.connected_at: when this account was last connected (to warn before a sign-in runs out).
+{
+  const pc = db.prepare('PRAGMA table_info(posts)').all().map((c) => c.name);
+  if (!pc.includes('ai')) db.exec('ALTER TABLE posts ADD COLUMN ai INTEGER');
+  if (!pc.includes('media_hash')) db.exec('ALTER TABLE posts ADD COLUMN media_hash TEXT');
+  const tc = db.prepare('PRAGMA table_info(post_targets)').all().map((c) => c.name);
+  if (!tc.includes('held_at')) db.exec('ALTER TABLE post_targets ADD COLUMN held_at TEXT');
+  const ac = db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
+  if (!ac.includes('connected_at')) db.exec('ALTER TABLE accounts ADD COLUMN connected_at TEXT');
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS account_health (
+  account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  state TEXT NOT NULL,          -- ok | soon | bad | unknown
+  message TEXT,
+  expires_at TEXT,
+  checked_at TEXT NOT NULL,
+  warned_on TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_posts_hash ON posts(media_hash);
+`);
+
 // Look-up shortcuts so the calendar and analytics stay quick as posts pile up.
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_posts_scheduled ON posts(scheduled_at);

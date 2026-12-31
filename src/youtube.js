@@ -110,7 +110,7 @@ async function publishYouTube(account, post) {
   const type = /\.mov$/i.test(file) ? 'video/quicktime' : 'video/mp4';
   const body = {
     snippet: { title: titleFor(post), description: String(post.caption || '').replace(/[<>]/g, '').slice(0, 5000), categoryId: '22' },
-    status: { privacyStatus: process.env.YOUTUBE_PRIVACY || 'public', selfDeclaredMadeForKids: false },
+    status: { privacyStatus: process.env.YOUTUBE_PRIVACY || 'public', selfDeclaredMadeForKids: false, ...(post.ai ? { containsSyntheticMedia: true } : {}) },
   };
   const start = await fetch(`${apiBase()}/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status`, {
     method: 'POST',
@@ -160,4 +160,11 @@ async function subscriberCount(account) {
   return s && !s.hiddenSubscriberCount ? Number(s.subscriberCount) : null;
 }
 
-module.exports = { configured, redirectUri, loginUrl, accountsFromCode, publishYouTube, videoStats, videoComments, subscriberCount, titleFor, YouTubeError };
+// Account check: Google sign-ins don't say when they end, so this just tries one.
+async function checkToken(account) {
+  const t = await tokenRequest({ grant_type: 'refresh_token', refresh_token: account.access_token });
+  cache.set(account.access_token, { token: t.access_token, exp: Date.now() + (t.expires_in || 3600) * 1000 });
+  return { valid: true, expiresAt: null };
+}
+
+module.exports = { checkToken, configured, redirectUri, loginUrl, accountsFromCode, publishYouTube, videoStats, videoComments, subscriberCount, titleFor, YouTubeError };

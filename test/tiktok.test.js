@@ -89,6 +89,7 @@ async function schedule(caption, tiktokChoices, wantStatus = 201) {
   const id = db.prepare("SELECT id FROM accounts WHERE platform='tiktok'").get().id;
   const fd = new FormData();
   if (tiktokChoices) fd.set('tiktok', JSON.stringify(tiktokChoices));
+  fd.set('allowRepeat', '1'); // these tests reuse one test file on purpose
   fd.set('caption', caption); fd.set('scheduledAt', new Date(Date.now() - 1000).toISOString()); fd.set('accountIds', String(id));
   fd.set('media', new Blob([Buffer.from('fakevideo')], { type: 'video/mp4' }), 'clip.mp4');
   const r = await fetch(`${base}/api/posts`, { method: 'POST', body: fd });

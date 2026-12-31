@@ -73,6 +73,7 @@ test.after(() => { server.close(); fakeGraph.close(); });
 async function createPost(fields, file) {
   const fd = new FormData();
   for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+  fd.set('allowRepeat', '1'); // these tests reuse one test file on purpose
   if (file) fd.set('media', new Blob([Buffer.from('fakeimage')], { type: 'image/jpeg' }), 'pic.jpg');
   const res = await fetch(`${base}/api/posts`, { method: 'POST', body: fd });
   return { status: res.status, body: await res.json() };

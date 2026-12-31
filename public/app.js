@@ -16,7 +16,7 @@ async function api(path, opts = {}) {
   const res = await fetch(`/api${path}`, opts);
   if (res.status === 401) { const p = location.pathname; location.href = p.length > 1 ? `/login.html?next=${encodeURIComponent(p)}` : '/login.html'; throw new Error('Please sign in.'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
   return data;
 }
 
@@ -49,7 +49,7 @@ function banner(msg, isError = false) {
 // ---------- Which app this is ----------
 // Viral Post, Viral Touch CRM and Viral Clips are separate apps, each at its
 // own address (/, /crm/, /clips/) with its own menu. The server says which one this is.
-const VP = window.VP_APPS || { app: 'scheduler', apps: [{ key: 'scheduler', name: 'Viral Post', path: '/', home: 'calendar', views: ['calendar', 'compose', 'analytics', 'accounts'], icon: 'icon' }] };
+const VP = window.VP_APPS || { app: 'scheduler', apps: [{ key: 'scheduler', name: 'Viral Post', path: '/', home: 'calendar', views: ['calendar', 'compose', 'analytics', 'results', 'accounts'], icon: 'icon' }] };
 const THIS_APP = VP.apps.find((a) => a.key === VP.app) || VP.apps[0];
 const appForView = (view) => VP.apps.find((a) => a.views.includes(view));
 const appIcon = (a) => `/icons/${a.icon}-192.png`;
@@ -126,6 +126,7 @@ async function route() {
   if (view === 'compose') renderCompose(params.get('date'), params.get('clip'));
   if (view === 'clips') renderClips();
   if (view === 'analytics') renderAnalytics();
+  if (view === 'results') window.renderResults?.();
   if (view === 'contacts') renderContacts(sub);
   if (view === 'accounts') renderAccounts();
 }
@@ -1182,7 +1183,18 @@ async function submitPost(now) {
   msg.textContent = 'Saving…';
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
-    const made = await api('/posts', { method: 'POST', body: fd });
+    let made;
+    try {
+      made = await api('/posts', { method: 'POST', body: fd });
+    } catch (e) {
+      // No duplicates: the same video is already on one of these accounts within 21 days.
+      if (!e.data?.repeat) throw e;
+      const list = e.data.repeats.slice(0, 6).map((r) => `• ${NAMES[r.platform] || r.platform} ${r.account}: ${r.status === 'published' ? 'posted' : 'scheduled'} ${fmtDateTime(r.when)}`).join('\n');
+      if (!confirm(`${e.data.error}\n\n${list}\n\nSchedule it anyway?`)) { msg.textContent = 'Not scheduled. Pick another video, or another account or date.'; return; }
+      fd.set('allowRepeat', '1');
+      msg.textContent = 'Saving…';
+      made = await api('/posts', { method: 'POST', body: fd });
+    }
     form.reset(); $('#gif-note').hidden = true;
     resetTimes();
     if (made.created > 1) nextBanner = `Scheduled ${made.created} posts. Drag any of them on the calendar to change its day or time.`;
@@ -1532,6 +1544,7 @@ async function renderAccounts() {
       ${a.platform === 'tiktok' ? `<label class="check ai-acct" title="TikTok requires a label on realistic AI videos"><input type="checkbox" data-ai="${a.id}"${a.ai ? ' checked' : ''}> <span>All videos here are made with AI</span></label>` : ''}</div>
       <button class="btn danger" data-remove="${a.id}">Remove</button></div>`).join('')
     || '<p class="muted">No accounts connected yet.</p>';
+  window.drawAccountHealth?.(); // green / yellow / red light on each account (safeguards.js)
   $('#account-list').onchange = async (e) => {
     const id = e.target.dataset.ai;
     if (!id) return;

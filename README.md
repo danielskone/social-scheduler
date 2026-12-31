@@ -136,3 +136,12 @@ Without a password, Viral Post only opens on the Mac itself.
 - `npm run mac-app` puts a **Viral Post** app on the Desktop. Double-click it to start Viral Post and open it in its own window.
 - To use Viral Post on your phone away from home, install the free **Tailscale** app on the Mac and the iPhone (same account), then run `npm run phone-app` for the "from anywhere" address.
 - The Cloudflare tunnel only serves `/media/` (for Instagram). The dashboard is never reachable through it.
+
+## Bulk import and posting safeguards
+
+- **Add posts from my Trinity folder** (Calendar > More, only on the iMac at http://localhost:3000): reads `posts.csv` in `~/Movies/Trinity VDOS` (change with `IMPORT_FOLDER`), shows a preview, then **Approve all**. Columns: video file name, accounts, date, time (New York), Facebook caption, Instagram caption, AI label (yes/no). Videos are read straight from the folder, any size. See `src/folderimport.js`.
+- **Missed posts**: if the iMac slept or the app was closed at a post's time, it is held and you are asked before it goes out late (`src/missed.js`).
+- **No duplicates**: the same video on the same account within 21 days is flagged in the import and in New post (`src/repeats.js`).
+- **Account check**: green / yellow / red light per account on Accounts, phone warning before a sign-in runs out (`src/health.js`).
+- **Results** tab: every post with status, live link, error, views, likes and comments.
+- **AI label: yes** sets each app's own AI flag: Instagram and Facebook Reels `is_ai_generated`, TikTok `is_aigc`, YouTube `containsSyntheticMedia`.

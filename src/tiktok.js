@@ -84,6 +84,7 @@ async function accessToken(account) {
   if (t.access && t.exp > Date.now() + 120e3) return t.access;
   const r = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh });
   const next = { ...t, refresh: r.refresh_token || t.refresh, access: r.access_token, exp: Date.now() + (r.expires_in || 86400) * 1000 };
+  if (r.refresh_expires_in) next.rexp = Date.now() + r.refresh_expires_in * 1000; // when you must connect TikTok again
   account.access_token = JSON.stringify(next);
   db.prepare("UPDATE accounts SET access_token=? WHERE platform='tiktok' AND external_id=?").run(account.access_token, account.external_id);
   return next.access;
@@ -111,7 +112,8 @@ async function accountsFromCode(code) {
     name: u.display_name || username || 'TikTok account',
     username,
     picture_url: u.avatar_url || null,
-    access_token: JSON.stringify({ refresh: t.refresh_token, access: t.access_token, exp: Date.now() + (t.expires_in || 86400) * 1000 }),
+    access_token: JSON.stringify({ refresh: t.refresh_token, access: t.access_token, exp: Date.now() + (t.expires_in || 86400) * 1000,
+      ...(t.refresh_expires_in ? { rexp: Date.now() + t.refresh_expires_in * 1000 } : {}) }),
   }];
 }
 
@@ -198,7 +200,7 @@ async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60, uplo
         brand_content_toggle: Boolean(choice.branded),
         brand_organic_toggle: Boolean(choice.brand),
         // TikTok shows "Creator labeled as AI-generated" on the video. Always on for AI accounts.
-        is_aigc: Boolean(choice.ai || account.ai),
+        is_aigc: Boolean(choice.ai || account.ai || post.ai),
       },
       source_info,
     });
@@ -237,7 +239,7 @@ async function publishTikTok(account, post, { pollMs = 5000, maxPolls = 60, uplo
       // Inbox uploads don't carry a caption, so the alert includes it to copy and paste.
       const caption = String(post.caption || '').trim();
       // The inbox can't carry TikTok's AI label, so AI accounts get the steps to turn it on.
-      const ai = account.ai ? '\nThis is an AI video. Before you tap Post: tap More options, then turn on AI-generated content.' : '';
+      const ai = account.ai || post.ai ? '\nThis is an AI video. Before you tap Post: tap More options, then turn on AI-generated content.' : '';
       return { id: publishId, permalink: null, note: `TikTok: open the TikTok app and tap the notification to finish posting.${ai}${caption ? `\nCaption to copy:\n${caption.slice(0, 2200)}` : ''}` };
     }
     if (direct && s.status === 'PUBLISH_COMPLETE') {
@@ -307,4 +309,14 @@ async function followerCount(account) {
   return d.data?.user?.follower_count ?? null;
 }
 
-module.exports = { configured, mode, redirectUri, loginUrl, accountsFromCode, publishTikTok, creatorInfo, cleanSettings, saveDefaults, defaults, settingsFor, videoStats, listVideos, matchInbox, followerCount, chunking, TikTokError };
+// Account check: makes sure TikTok still accepts the sign-in, and says when it runs out
+// (TikTok sign-ins last a year; older connections didn't save the date, so it's estimated).
+async function checkToken(account, { connectedAt } = {}) {
+  await accessToken(account);
+  const t = readTok(account);
+  const since = Date.parse(connectedAt || '');
+  const rexp = t.rexp || (isNaN(since) ? null : since + 365 * 864e5);
+  return { valid: true, expiresAt: rexp ? new Date(rexp).toISOString() : null, estimated: !t.rexp };
+}
+
+module.exports = { checkToken, configured, mode, redirectUri, loginUrl, accountsFromCode, publishTikTok, creatorInfo, cleanSettings, saveDefaults, defaults, settingsFor, videoStats, listVideos, matchInbox, followerCount, chunking, TikTokError };
