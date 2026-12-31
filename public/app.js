@@ -1015,6 +1015,8 @@ async function updateTikTok() {
   const box = form.querySelector('[name=accountIds][data-platform=tiktok]:checked');
   const show = tt.mode === 'direct' && Boolean(box);
   $('#tt-field').hidden = !show;
+  // Only ask for TikTok's "who can see it" when TikTok is picked: a hidden required box blocked Schedule.
+  $('#tt-privacy').required = show;
   if (show && String(box.value) !== String(tt.acct)) {
     tt.acct = box.value; tt.info = null; tt.error = ''; tt.loading = true;
     $('#tt-creator').innerHTML = '<span class="muted">Checking your TikTok account…</span>';

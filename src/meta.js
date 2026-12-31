@@ -59,8 +59,10 @@ async function call(method, p, params = {}, { base, body } = {}) {
     // The Mac couldn't even connect (internet hiccup): nothing was sent, so trying again is safe.
     // Any other "no answer" on a POST might have gone through, so that is never auto-retried.
     const neverSent = NOT_CONNECTED.has(e.cause?.code);
+    // dropped: the connection broke after the request went out, so it may have posted anyway.
+    // The scheduler checks the Page first and only tries again if it did not (see findPublished).
     throw Object.assign(new GraphError(neverSent ? `Couldn't connect to Facebook (the Mac's internet had a hiccup): ${e.message}` : `Could not reach Facebook: ${e.message}`,
-      { safeToRetry: method === 'GET' || neverSent }), { cause: e.cause });
+      { safeToRetry: method === 'GET' || neverSent }), { cause: e.cause, dropped: method !== 'GET' && !neverSent });
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
@@ -223,7 +225,7 @@ async function publishFacebookReel(account, post) {
   try {
     res = await fetch(uri, { method: 'POST', headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(buf.length) }, body: buf });
   } catch (e) {
-    throw new GraphError(`Could not send the reel to Facebook: ${e.message}`);
+    throw new GraphError(`Could not send the reel to Facebook: ${e.message}`, { safeToRetry: true }); // nothing shows until "finish"
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error || data.success === false) {
@@ -354,6 +356,33 @@ async function tokenWorks(account) {
     // Only a clear "signed out / no permission" answer counts; a network blip isn't a problem.
     return { ok: !(e.code === 190 || e.code === 10 || (e.code >= 200 && e.code < 300)), error: e.message };
   }
+}
+
+// After a dropped connection: did the post go out anyway? Looks at the account's newest posts
+// for one made since `since` with the same words. Returns { found: { id, permalink } },
+// { notFound: true }, or { unknown: reason } when Facebook won't let us look (then nothing is retried).
+async function findPublished(account, post, since) {
+  const from = Date.parse(since) - 2 * 60e3;
+  const same = (text) => String(text || '').trim() === String(post.caption || '').trim();
+  const fresh = (t) => Date.parse(t) >= from;
+  const lists = account.platform === 'instagram'
+    ? [[`${account.external_id}/media`, 'id,caption,timestamp,permalink', 'caption', 'timestamp', 'permalink']]
+    : [[`${account.external_id}/published_posts`, 'id,message,created_time,permalink_url', 'message', 'created_time', 'permalink_url'],
+      [`${account.external_id}/videos`, 'id,description,created_time,permalink_url', 'description', 'created_time', 'permalink_url']];
+  let looked = 0, why = '';
+  for (const [p, fields, text, time, link] of lists) {
+    try {
+      const r = await call('GET', p, { fields, limit: 25, access_token: account.access_token });
+      looked++;
+      const hit = (r.data || []).find((x) => fresh(x[time]) && same(x[text]));
+      if (hit) {
+        let permalink = hit[link] || null;
+        if (permalink && permalink.startsWith('/')) permalink = `https://www.facebook.com${permalink}`;
+        return { found: { id: hit.id, permalink } };
+      }
+    } catch (e) { why = e.message; }
+  }
+  return looked ? { notFound: true } : { unknown: why || 'Facebook did not let Viral Post look at the posts.' };
 }
 
 // Account check (green/red light): asks Facebook whether this account's sign-in still works and
@@ -491,6 +520,7 @@ module.exports = {
   publishInstagram,
   tokenWorks,
   tokenInfo,
+  findPublished,
   facebookPostStats,
   instagramPostStats,
   facebookComments,
