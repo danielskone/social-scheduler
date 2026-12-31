@@ -102,6 +102,8 @@ if (!db.prepare('PRAGMA table_info(accounts)').all().some((c) => c.name === 'ai'
   if (!pc.includes('media_hash')) db.exec('ALTER TABLE posts ADD COLUMN media_hash TEXT');
   const tc = db.prepare('PRAGMA table_info(post_targets)').all().map((c) => c.name);
   if (!tc.includes('held_at')) db.exec('ALTER TABLE post_targets ADD COLUMN held_at TEXT');
+  // verify_since: Facebook/Instagram dropped the connection at this time; check it didn't post before trying again.
+  if (!tc.includes('verify_since')) db.exec('ALTER TABLE post_targets ADD COLUMN verify_since TEXT');
   const ac = db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
   if (!ac.includes('connected_at')) db.exec('ALTER TABLE accounts ADD COLUMN connected_at TEXT');
 }

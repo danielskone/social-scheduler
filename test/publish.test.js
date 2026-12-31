@@ -51,7 +51,8 @@ let server, base, db, scheduler;
 test.before(async () => {
   await new Promise((r) => fakeGraph.listen(0, r));
   const graph = `http://127.0.0.1:${fakeGraph.address().port}`;
-  Object.assign(process.env, {
+  Object.assign(process.env, { VIDEO_GAP_MINUTES: '0', // these tests send many videos in a row; the gap has its own test
+ 
     GRAPH_BASE: graph, GRAPH_VIDEO_BASE: graph,
     DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'sched-')),
     PUBLIC_BASE_URL: 'https://scheduler.example.com', APP_PASSWORD: '', SKIP_MEDIA_CHECK: '1',

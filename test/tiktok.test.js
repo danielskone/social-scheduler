@@ -56,7 +56,8 @@ const tk = http.createServer((req, res) => {
 let server, base, db, scheduler, tiktok;
 test.before(async () => {
   await new Promise((r) => tk.listen(0, r));
-  Object.assign(process.env, {
+  Object.assign(process.env, { VIDEO_GAP_MINUTES: '0', // these tests send many videos in a row; the gap has its own test
+ 
     DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'tt-')),
     TIKTOK_API_BASE: `http://127.0.0.1:${tk.address().port}`,
     TIKTOK_CLIENT_KEY: 'awkey12345', TIKTOK_CLIENT_SECRET: 'secret12345', APP_PASSWORD: '',

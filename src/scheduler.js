@@ -47,13 +47,22 @@ function retryable(err, platform) {
 // Posts for the same account never go out at the same time: each one waits until at least
 // this many minutes after that account's last post (POST_SPACING_MINUTES=0 turns it off).
 const spacingMin = () => Math.max(0, Number(process.env.POST_SPACING_MINUTES ?? 15) || 0);
+// Video uploads (any account) go at least this many minutes apart, so the Mac's upload isn't
+// shared by two big videos at once (VIDEO_GAP_MINUTES=0 turns it off).
+const videoGapMin = () => Math.max(0, Number(process.env.VIDEO_GAP_MINUTES ?? 5) || 0);
+const getState = db.prepare('SELECT value FROM app_state WHERE key=?');
+const setState = db.prepare('INSERT INTO app_state (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+// Facebook/Instagram dropped the connection after the post was sent: wait, check the account
+// for the post, and only send again (to that account only) if it isn't there. Up to 3 times.
+const DROPPED_WAIT_MIN = 15;
+const DROPPED_MAX = 3;
 
 async function publishDue(now = new Date()) {
   if (running) return; // don't overlap if a slow video upload is still going
   running = true;
   try {
     const due = db.prepare(`
-      SELECT t.id AS target_id, t.account_id AS target_account, p.*, a.platform, a.external_id, a.access_token, a.name AS account_name, a.username AS account_username, a.ai AS account_ai
+      SELECT t.id AS target_id, t.account_id AS target_account, t.verify_since, p.*, a.platform, a.external_id, a.access_token, a.name AS account_name, a.username AS account_username, a.ai AS account_ai
       FROM post_targets t
       JOIN posts p ON p.id = t.post_id
       JOIN accounts a ON a.id = t.account_id
@@ -70,6 +79,15 @@ async function publishDue(now = new Date()) {
         if (next && next > now) { // this account just posted: send this one a little later
           db.prepare(`UPDATE post_targets SET retry_at=? WHERE id=?`).run(next.toISOString(), row.target_id);
           console.log(`[publish] post ${row.id} -> ${row.platform} ${row.account_name}: spaced out, going at ${next.toISOString()}`);
+          continue;
+        }
+      }
+      if (row.media_type === 'video' && videoGapMin()) {
+        const last = Date.parse(getState.get('last_video_upload')?.value || '');
+        const next = isNaN(last) ? null : new Date(last + videoGapMin() * 60e3);
+        if (next && next > now) { // another video was just uploaded: this one goes a few minutes later
+          db.prepare(`UPDATE post_targets SET retry_at=? WHERE id=?`).run(next.toISOString(), row.target_id);
+          console.log(`[publish] post ${row.id} -> ${row.platform} ${row.account_name}: waiting ${videoGapMin()} min after the last video upload, going at ${next.toISOString()}`);
           continue;
         }
       }
@@ -90,8 +108,27 @@ async function publishDue(now = new Date()) {
         holdTikTok(row, tiktokFull.get(row.target_account), now, false);
         continue;
       }
-      db.prepare(`UPDATE post_targets SET status='publishing', error=NULL WHERE id=?`).run(row.target_id);
       const account = { platform: row.platform, external_id: row.external_id, access_token: row.access_token, username: row.account_username, ai: Boolean(row.account_ai) };
+      if (row.verify_since) { // the last try lost its connection: did it post anyway?
+        const seen = await meta.findPublished(account, row, row.verify_since).catch((e) => ({ unknown: e.message }));
+        if (seen.found) {
+          db.prepare(`UPDATE post_targets SET status='published', external_post_id=?, permalink=?, published_at=?, retry_at=NULL, verify_since=NULL, error=NULL WHERE id=?`)
+            .run(seen.found.id, seen.found.permalink, row.verify_since, row.target_id);
+          console.log(`[publish] post ${row.id} -> ${row.platform} ${row.account_name}: it did post after the dropped connection (${seen.found.id}); not sending again`);
+          results.push({ postId: row.id, caption: row.caption, platform: row.platform, account: row.account_name, ok: true });
+          continue;
+        }
+        if (seen.unknown) {
+          db.prepare(`UPDATE post_targets SET status='failed', retry_at=NULL, verify_since=NULL, error=? WHERE id=?`)
+            .run(`${row.platform === 'instagram' ? 'Instagram' : 'Facebook'} dropped the connection while posting, and Viral Post could not check if it went out (${seen.unknown}). Look at the account first. If it is not there, tap Try again.`, row.target_id);
+          results.push({ postId: row.id, caption: row.caption, platform: row.platform, account: row.account_name, ok: false, error: 'Dropped connection; check the account before trying again.' });
+          continue;
+        }
+        db.prepare('UPDATE post_targets SET verify_since=NULL WHERE id=?').run(row.target_id); // not there: send it again
+      }
+      db.prepare(`UPDATE post_targets SET status='publishing', error=NULL WHERE id=?`).run(row.target_id);
+      const startedAt = new Date().toISOString();
+      if (row.media_type === 'video') setState.run('last_video_upload', now.toISOString());
       try {
         if (row.media_source_url && !row.media_file) {
           row.media_file = await media.ensureMedia(row.id).catch((e) => { throw Object.assign(e, { stage: 'media' }); });
@@ -101,11 +138,21 @@ async function publishDue(now = new Date()) {
         const res = await publishers[row.platform](account, row);
         db.prepare(`UPDATE post_targets SET status='published', external_post_id=?, permalink=?, published_at=?, retry_at=NULL WHERE id=?`)
           .run(res.id, res.permalink, new Date().toISOString(), row.target_id);
+        // The 5 minutes count from when this upload finished.
+        if (row.media_type === 'video') setState.run('last_video_upload', new Date(Math.max(now.getTime(), Date.now())).toISOString());
         console.log(`[publish] post ${row.id} -> ${row.platform} ${row.account_name}: ${res.id}`);
         results.push({ postId: row.id, caption: row.caption, platform: row.platform, account: row.account_name, ok: true, note: res.note || null });
       } catch (err) {
         const why = err.cause ? `${err.message} (${[err.cause.code, err.cause.message].filter(Boolean).join(': ')})` : String(err.message || err);
+        if (row.media_type === 'video') setState.run('last_video_upload', new Date(Math.max(now.getTime(), Date.now())).toISOString());
         const tries = db.prepare('SELECT attempts FROM post_targets WHERE id=?').get(row.target_id).attempts;
+        if ((row.platform === 'facebook' || row.platform === 'instagram') && err.dropped && tries < DROPPED_MAX) {
+          const at = new Date(now.getTime() + DROPPED_WAIT_MIN * 60e3);
+          db.prepare(`UPDATE post_targets SET status='scheduled', attempts=attempts+1, retry_at=?, verify_since=?, error=? WHERE id=?`)
+            .run(at.toISOString(), startedAt, `${row.platform === 'instagram' ? 'Instagram' : 'Facebook'} dropped the connection. At ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} Viral Post checks that it did not post, and only sends it again if it did not. Last error: ${why}`, row.target_id);
+          console.error(`[publish] post ${row.id} -> ${row.platform} dropped connection; will check and maybe retry at ${at.toISOString()}`);
+          continue;
+        }
         if (row.platform === 'tiktok' && err.tiktokWait && tries < TIKTOK_MAX_WAITS) {
           tiktokFull.set(row.target_account, err);
           holdTikTok(row, err, now, true);
