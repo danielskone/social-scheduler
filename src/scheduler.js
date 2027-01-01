@@ -200,8 +200,8 @@ const warned = new Set();
 async function headsUp(now = new Date()) {
   const soon = new Date(now.getTime() + 3 * 3600e3).toISOString();
   const rows = db.prepare(`
-    SELECT t.id AS target_id, p.id AS post_id, p.caption, p.scheduled_at, p.media_file, p.media_source_url,
-           a.id AS account_id, a.platform, a.access_token, a.name AS account_name
+    SELECT t.id AS target_id, p.id AS post_id, p.caption, p.scheduled_at, p.media_file, p.media_source_url, p.media_type,
+           a.id AS account_id, a.platform, a.access_token, a.name AS account_name, a.ai AS account_ai
     FROM post_targets t JOIN posts p ON p.id = t.post_id JOIN accounts a ON a.id = t.account_id
     WHERE t.status = 'scheduled' AND t.held_at IS NULL AND p.scheduled_at <= ? ORDER BY p.scheduled_at`).all(soon);
   const tokenOk = new Map();
@@ -216,6 +216,11 @@ async function headsUp(now = new Date()) {
     if (!problem && (r.platform === 'facebook' || r.platform === 'instagram')) {
       if (!tokenOk.has(r.account_id)) tokenOk.set(r.account_id, await meta.tokenWorks(r));
       if (!tokenOk.get(r.account_id).ok) problem = `${r.account_name} needs to be reconnected (Accounts page)`;
+    }
+    // Made with AI switch on: Facebook only takes the label on Reels, so anything else will stop.
+    if (!problem && r.platform === 'facebook' && r.account_ai && (r.media_file || !r.media_source_url)) {
+      const reel = r.media_file && r.media_type === 'video' && await meta.isReelShaped(r.media_file);
+      if (!reel) problem = 'it will stop: Facebook only takes the Made with AI label on tall videos of 3 to 90 seconds';
     }
     if (problem) {
       warned.add(r.target_id);

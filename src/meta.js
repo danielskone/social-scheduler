@@ -168,13 +168,49 @@ async function fileBlob(file) {
   return new Blob([buf]);
 }
 
-// "AI info" label: posts marked as made with AI (bulk import "AI label: yes") tell Meta so,
-// on Instagram (photos, reels) and Facebook Reels: is_ai_generated, Meta's self-disclosure flag.
-const aiInfo = (post) => (post.ai ? { is_ai_generated: 'true' } : {});
+// "Made with AI" label: is_ai_generated, Meta's self-disclosure flag. Sent when the account's
+// "Made with AI" switch is on (Accounts page) or the post itself is marked AI (bulk import
+// "AI label: yes"). Instagram takes it when the media container is made (before media_publish);
+// Facebook takes it on Reels, in the last video_reels step ("finish"), with the description.
+// Facebook has no AI flag for photos, text posts or regular Page videos.
+const wantsAi = (account, post) => Boolean(account?.ai || post?.ai);
+const aiInfo = (account, post) => (wantsAi(account, post) ? { is_ai_generated: 'true' } : {});
+
+// The switch is on, so a post never goes out without the label: if Meta refuses it, or the post
+// can't carry it, the post stops with the reason instead (never tried again without the label).
+const AI_STOP = 'Viral Post stopped this post instead of posting it without the Made with AI label.';
+function aiStop(message, code) {
+  return Object.assign(new GraphError(`${message} ${AI_STOP}`, { code, safeToRetry: false }), { aiLabel: true });
+}
+// Meta said no to a request that carried the label: name the label when Meta's answer points at it
+// (or is a plain "invalid parameter"), so it's clear why it stopped.
+function aiRefused(err, account, post) {
+  if (!wantsAi(account, post) || !(err instanceof GraphError) || err.aiLabel) return err;
+  if (/is_ai_generated|ai[_ -]?generated/i.test(err.message) || err.code === 100) {
+    return aiStop(`Meta did not accept the Made with AI label. Meta said: ${err.message}.`, err.code);
+  }
+  return err;
+}
+const FB_NO_AI = 'Facebook only takes the Made with AI label on Reels (tall videos of 3 to 90 seconds). Photos, text posts and wide or long videos can\'t carry it.';
+
+// What the calendar shows for one account of a post: will the AI label be sent?
+// reel: is the video Reel-shaped (tall, 3 to 90 s)? Only needed for Facebook videos.
+function aiLabelPlan(platform, account, post, reel) {
+  if (platform !== 'facebook' && platform !== 'instagram') return null;
+  if (!wantsAi(account, post)) return { state: 'off', text: 'No AI label' };
+  if (platform === 'instagram') return { state: 'on', text: 'Made with AI label will be sent' };
+  if (post.media_file && post.media_type === 'video' && reel) return { state: 'on', text: 'Made with AI label will be sent (Reel)' };
+  if (account?.ai) return { state: 'stop', text: `${FB_NO_AI} This post will stop instead of going out without it.` };
+  return { state: 'off', text: 'Facebook has no AI label for this kind of post' };
+}
 
 async function publishFacebook(account, post) {
   const token = account.access_token;
   let result;
+  // Switch on: only a Reel can carry the label, so anything else stops here, before sending.
+  if (account.ai && !(post.media_file && post.media_type === 'video' && await isReelShaped(post.media_file))) {
+    throw aiStop(FB_NO_AI);
+  }
   if (!post.media_file) {
     result = await call('POST', `${account.external_id}/feed`, { message: post.caption, access_token: token });
   } else if (post.media_type === 'image') {
@@ -232,9 +268,11 @@ async function publishFacebookReel(account, post) {
     const err = data.error || data.debug_info || {};
     throw new GraphError(`Facebook didn't accept the reel upload: ${err.message || `HTTP ${res.status}`}`, { code: err.code });
   }
+  // Meta's Page video_reels docs: publishing details (description, title, is_ai_generated) go in
+  // the "finish" step, which is also the step that publishes. Refused here = nothing posted.
   const done = await call('POST', `${pageId}/video_reels`, {
-    upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description: post.caption, ...aiInfo(post), access_token: token,
-  });
+    upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description: post.caption, ...aiInfo(account, post), access_token: token,
+  }).catch((e) => { throw aiRefused(e, account, post); });
   if (done.success === false) throw new GraphError('Facebook did not publish the reel.');
   return { id: done.post_id || start.video_id };
 }
@@ -270,7 +308,8 @@ async function hostOnFacebook(token, file) {
 // from this Mac either.
 async function uploadReel(account, post) {
   const token = account.access_token;
-  const container = await call('POST', `${account.external_id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption: post.caption, ...aiInfo(post), access_token: token });
+  const container = await call('POST', `${account.external_id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption: post.caption, ...aiInfo(account, post), access_token: token })
+    .catch((e) => { throw aiRefused(e, account, post); });
   const buf = await fs.promises.readFile(path.join(config.mediaDir, post.media_file));
   const uri = container.uri || `${config.igUploadBase}/ig-api-upload/${config.graphVersion}/${container.id}`;
   let res;
@@ -302,14 +341,16 @@ async function publishInstagram(account, post, { pollMs = 5000, maxPolls = 60 } 
       console.error(`[instagram] couldn't stage the photo on Facebook (${e.message}); using this Mac's link instead`);
       imageUrl = await macLink(post.media_file);
     }
-    container = await call('POST', `${account.external_id}/media`, { caption: post.caption, image_url: imageUrl, ...aiInfo(post), access_token: token });
+    container = await call('POST', `${account.external_id}/media`, { caption: post.caption, image_url: imageUrl, ...aiInfo(account, post), access_token: token })
+      .catch(async (e) => { if (hosted) await hosted.remove(); throw aiRefused(e, account, post); });
   } else {
     try {
       container = await uploadReel(account, post);
     } catch (e) {
-      if (e.code === 190 || e.code === 10 || (e.code >= 200 && e.code < 300)) throw e;
+      if (e.aiLabel || e.code === 190 || e.code === 10 || (e.code >= 200 && e.code < 300)) throw e;
       console.error(`[instagram] direct video upload failed (${e.message}); using this Mac's link instead`);
-      container = await call('POST', `${account.external_id}/media`, { caption: post.caption, media_type: 'REELS', video_url: await macLink(post.media_file), ...aiInfo(post), access_token: token });
+      container = await call('POST', `${account.external_id}/media`, { caption: post.caption, media_type: 'REELS', video_url: await macLink(post.media_file), ...aiInfo(account, post), access_token: token })
+        .catch((e2) => { throw aiRefused(e2, account, post); });
     }
   }
 
@@ -517,6 +558,9 @@ module.exports = {
   connectedAccountsFromCode,
   accountsForUserToken,
   publishFacebook,
+  isReelShaped,
+  aiLabelPlan,
+  wantsAi,
   publishInstagram,
   tokenWorks,
   tokenInfo,

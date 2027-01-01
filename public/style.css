@@ -1360,3 +1360,11 @@ body.vk-on .outfit-open { margin-top: 0; margin-bottom: 6px; }
 .mi-item input[type="checkbox"] { width: 20px; height: 20px; flex: none; margin-top: 12px; padding: 0; }
 .mi-list .fi-row { border-left-color: var(--warn); }
 @media (max-width: 800px) { body[data-app="scheduler"] nav { grid-template-columns: repeat(5, 1fr); } }
+
+/* Made with AI label (Facebook/Instagram) */
+.ai-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: .66rem; font-weight: 800; line-height: 1.5; color: #5b3fd1; background: #ece6ff; vertical-align: middle; }
+.ai-tag.stop { color: #fff; background: var(--bad, #d93025); }
+.ai-line { display: block; font-size: .8rem; margin-top: 2px; }
+.ai-line.on { color: #5b3fd1; }
+.ai-line.stop { color: var(--bad, #d93025); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .ai-tag { color: #d6c9ff; background: #3a2f63; } .ai-line.on { color: #c3b3ff; } }
