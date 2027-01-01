@@ -271,7 +271,7 @@ async function listVideos(account, sinceSec, { maxPages = 10 } = {}) {
   for (let page = 0; page < maxPages; page++) {
     const body = { max_count: 20 };
     if (cursor) body.cursor = cursor;
-    const d = await call('POST', '/v2/video/list/?fields=id,create_time,title,video_description,share_url', token, body);
+    const d = await call('POST', '/v2/video/list/?fields=id,create_time,title,video_description,share_url,cover_image_url,duration,like_count,comment_count,share_count,view_count', token, body);
     const vids = d.data?.videos || [];
     out.push(...vids);
     if (!d.data?.has_more || !vids.length || vids[vids.length - 1].create_time < sinceSec) break;

@@ -118,6 +118,17 @@ CREATE TABLE IF NOT EXISTS account_health (
   warned_on TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_posts_hash ON posts(media_hash);
+-- TikTok videos posted on the account some other way (by hand in the TikTok app, or an inbox
+-- draft we could not link), so Analytics shows every video's numbers, not only ours.
+CREATE TABLE IF NOT EXISTS tiktok_videos (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  caption TEXT, share_url TEXT, cover_url TEXT,
+  likes INTEGER, comments INTEGER, shares INTEGER, views INTEGER,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, video_id)
+);
 `);
 
 // Look-up shortcuts so the calendar and analytics stay quick as posts pile up.

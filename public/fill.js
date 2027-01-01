@@ -306,9 +306,9 @@ function drawViewsHero(data) {
   const hi5 = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   box.innerHTML = `<div class="hero-card">
     <div class="hero-left">
-      <div class="hero-hi">${hi5} 👋 Your posts have been seen</div>
+      <div class="hero-hi">${hi5} 👋 ${data.who ? `${esc(data.who)}'s posts have` : 'Your posts have'} been seen</div>
       <div class="hero-num" id="hero-num">${Math.round(heroShown).toLocaleString()}</div>
-      <div class="hero-sub"><b>views</b> on all ${total.posts.toLocaleString()} posts you've published${gained ? ` · <span class="chg up">▲ ${gained.toLocaleString()}</span> in the last ${days} days` : ''}</div>
+      <div class="hero-sub"><b>views</b> on all ${total.posts.toLocaleString()} posts ${data.who ? `from ${esc(data.who)}` : "you've published"}${gained ? ` · <span class="chg up">▲ ${gained.toLocaleString()}</span> in the last ${days} days` : ''}</div>
       <div class="hero-pl">${Object.entries(total.perPlatform || {}).sort((a, b) => b[1] - a[1]).map(([pl, n]) => `<span>${icon(pl)}<b>${n.toLocaleString()}</b> posts</span>`).join('')}
         ${total.sendingNow ? `<span class="hero-live"><i></i>Posting now</span>` : ''}</div>
     </div>
