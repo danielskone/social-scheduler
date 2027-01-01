@@ -524,11 +524,32 @@ api.post('/outfit-video', upload.array('files', outfit.MAX_ITEMS), async (req, r
   }
 });
 
+// Made with AI label: on each Facebook/Instagram account of a post, say whether the label will be
+// sent (ai_label: { state: on | off | stop, text }). Facebook needs a Reel-shaped video for it, so
+// those videos are measured once (remembered by file name).
+const reelShape = new Map();
+async function addAiLabels(posts) {
+  for (const p of posts) {
+    for (const t of p.targets || []) {
+      if (t.platform !== 'facebook' && t.platform !== 'instagram') continue;
+      const account = { ai: Boolean(t.account_ai) };
+      let reel = false;
+      if (t.platform === 'facebook' && p.media_file && p.media_type === 'video' && meta.wantsAi(account, p)) {
+        if (!reelShape.has(p.media_file)) reelShape.set(p.media_file, await meta.isReelShaped(p.media_file));
+        reel = reelShape.get(p.media_file);
+      }
+      t.ai_label = meta.aiLabelPlan(t.platform, account, p, reel);
+      t.account_ai = Boolean(t.account_ai);
+    }
+  }
+  return posts;
+}
+
 function loadPost(id) {
   const post = db.prepare('SELECT * FROM posts WHERE id=?').get(id);
   if (!post) return null;
   post.targets = db.prepare(`
-    SELECT t.*, a.platform, a.name AS account_name, a.username
+    SELECT t.*, a.platform, a.name AS account_name, a.username, a.ai AS account_ai
     FROM post_targets t JOIN accounts a ON a.id=t.account_id WHERE t.post_id=?`).all(id);
   return Object.assign(post, mediaUrls(post), { look_status: look.statusFor(post) });
 }
@@ -742,16 +763,17 @@ api.post('/plan', (req, res) => {
   res.status(201).json({ created: ids.length, skipped, moved, photoSkips, first: times[0], last: times[times.length - 1] });
 });
 
-api.get('/posts', (req, res) => {
+api.get('/posts', async (req, res) => {
   const from = req.query.from || new Date(Date.now() - 31 * 864e5).toISOString();
   const to = req.query.to || new Date(Date.now() + 62 * 864e5).toISOString();
   // Two queries for the whole range (not two per post), so a busy month opens quickly.
   const posts = db.prepare('SELECT * FROM posts WHERE scheduled_at BETWEEN ? AND ? ORDER BY scheduled_at').all(from, to);
   const byId = new Map(posts.map((p) => [p.id, Object.assign(p, mediaUrls(p), { look_status: look.statusFor(p), targets: [] })]));
   for (const t of db.prepare(`
-    SELECT t.*, a.platform, a.name AS account_name, a.username
+    SELECT t.*, a.platform, a.name AS account_name, a.username, a.ai AS account_ai
     FROM post_targets t JOIN accounts a ON a.id=t.account_id JOIN posts p ON p.id=t.post_id
     WHERE p.scheduled_at BETWEEN ? AND ? ORDER BY t.id`).all(from, to)) byId.get(t.post_id)?.targets.push(t);
+  await addAiLabels(posts);
   res.json(posts);
 });
 
@@ -807,9 +829,11 @@ api.post('/posts/retry-failed', (req, res) => {
   res.json({ retried: ids.length });
 });
 
-api.get('/posts/:id', (req, res) => {
+api.get('/posts/:id', async (req, res) => {
   const post = loadPost(req.params.id);
-  post ? res.json(post) : res.status(404).json({ error: 'Not found' });
+  if (!post) return res.status(404).json({ error: 'Not found' });
+  await addAiLabels([post]);
+  res.json(post);
 });
 
 // Reschedule or edit caption. Only touches targets that haven't gone out yet.
@@ -1138,6 +1162,9 @@ function startApp() {
   if (ownApp && runs('scheduler')) require('./autoimport').start();
   // On the Mac: one time, remove the titles from posts not sent yet (Daniel asked 2026-12-11).
   if (ownApp && runs('scheduler')) require('./cleartitles').runOnce('clear-titles-2026-12-11').catch((err) => console.error('[titles]', err.message));
+  // On the Mac: one time, back up the database, then turn the Made with AI switch on for Trinity's
+  // Facebook Page and Instagram only (Daniel asked 2027-01-01).
+  if (ownApp && runs('scheduler')) require('./aiaccounts').runOnce('meta-ai-trinity-2027-01-01').catch((err) => console.error('[ai-label]', err.message));
   if (ownApp && runs('scheduler')) setTimeout(() => require('./spread').runOnce('spread-v1').catch((err) => console.error('[spread]', err.message)), 60e3).unref();
   if (runs('crm') && appsOnKeys.has('crm')) scheduler.startCrm();
   if (runs('clips') && appsOnKeys.has('clips')) clipper.start();

@@ -140,6 +140,15 @@ let calWeek = startOfWeek(new Date());
 function startOfWeek(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const platformsOf = (p) => [...new Set(p.targets.map((t) => t.platform))];
+// Made with AI label (Facebook/Instagram): a small tag on calendar posts. "AI" = the label will be
+// sent; "AI!" (red) = this post will stop, because Facebook can't put the label on it.
+function aiTag(p) {
+  const l = (p.targets || []).map((t) => t.ai_label).filter((x) => x && x.state !== 'off');
+  if (!l.length) return '';
+  const stop = l.some((x) => x.state === 'stop');
+  return `<span class="ai-tag${stop ? ' stop' : ''}" title="${esc(stop ? 'Will stop: Facebook can only add the Made with AI label to tall videos of 3 to 90 seconds' : 'Made with AI label will be sent')}">${stop ? 'AI!' : 'AI'}</span>`;
+}
+const aiLine = (t) => (t.ai_label && (t.ai_label.state !== 'off' || t.account_ai) ? `<small class="ai-line ${t.ai_label.state}">${t.ai_label.state === 'on' ? '✓ ' : t.ai_label.state === 'stop' ? '⚠ ' : ''}${esc(t.ai_label.text)}</small>` : '');
 const label = (p) => p.title || p.caption || (p.media_type === 'video' ? 'Video' : 'Photo');
 // Small preview picture. Uses the little /thumb/ version so the phone doesn't download whole videos.
 const thumb = (p, cls) => {
@@ -285,7 +294,7 @@ function postCard(p) {
   return `<button class="pcard ${st}" data-id="${p.id}"${moveAttr(p)}>
     ${dupBtn(p)}${thumb(p, 'pc-thumb')}
     <span class="pc-body">
-      <span class="pc-top"><b>${fmtTime(p.scheduled_at)}</b><span class="pc-icons">${platformsOf(p).map(icon).join('')}</span></span>
+      <span class="pc-top"><b>${fmtTime(p.scheduled_at)}</b><span class="pc-icons">${platformsOf(p).map(icon).join('')}${aiTag(p)}</span></span>
       <span class="pc-text">${esc(label(p))}</span>
       <span class="status ${st}">${STATUS_WORD[st]}</span>
     </span></button>`;
@@ -323,7 +332,7 @@ async function renderCalendar() {
         <div class="day-head"><button type="button" class="num" data-open-day="${d.toISOString()}" title="Open this day">${d.getDate()}</button>${items.length ? `<span class="day-count">${items.length}</span>` : ''}</div>
         ${items.slice(0, MAX).map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>${dupBtn(p)}
           ${thumb(p, 'chip-thumb')}
-          <span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
+          <span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}${aiTag(p)}</span></span>
           <span class="text">${esc(label(p))}</span></span>
         </div>`).join('')}
         ${items.length > MAX ? `<button class="more" data-day="${d.toISOString()}">+${items.length - MAX} more</button>` : ''}
@@ -428,7 +437,7 @@ async function renderWeek(today, jump) {
         const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h);
         const list = cell[`${dayKey(d)}|${h}`] || [];
         return `<div class="wg-cell${dayKey(d) === today ? ' today' : ''}" data-slot="${at.toISOString()}">${list.map((p) => `<div class="chip ${overallStatus(p)}" data-id="${p.id}"${moveAttr(p)}>${dupBtn(p)}
-          ${thumb(p, 'chip-thumb')}<span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}</span></span>
+          ${thumb(p, 'chip-thumb')}<span class="chip-body"><span class="chip-top"><b>${fmtTime(p.scheduled_at)}</b><span class="chip-icons">${platformsOf(p).map(icon).join('')}${aiTag(p)}</span></span>
           <span class="text">${esc(label(p))}</span></span></div>`).join('')}</div>`;
       }).join('')}</div>`;
     }
@@ -660,7 +669,7 @@ function attachHoverPreview(posts) {
         <div class="hc-body"><div class="hc-top"><b>${fmtDateTime(p.scheduled_at)}</b><span class="status ${st}">${STATUS_WORD[st]}</span></div>
         ${p.title ? `<b class="hc-title">${esc(p.title)}</b>` : ''}
         <p>${esc(p.caption || '')}</p>
-        <div class="hc-targets">${p.targets.map((t) => `<span>${icon(t.platform)}${esc(t.account_name)}</span>`).join('')}</div></div>`;
+        <div class="hc-targets">${p.targets.map((t) => `<span>${icon(t.platform)}${esc(t.account_name)}${t.ai_label?.state === 'on' ? ' · AI label' : t.ai_label?.state === 'stop' ? ' · will stop (AI label)' : ''}</span>`).join('')}</div></div>`;
       const r = chip.getBoundingClientRect();
       tip.hidden = false;
       const w = tip.offsetWidth, h = tip.offsetHeight;
@@ -752,6 +761,7 @@ async function openPost(id) {
     ${p.targets.map((t) => `<div class="target">${icon(t.platform)}${esc(t.account_name)}
       <span class="status ${t.status}">${STATUS_WORDS[t.status] || t.status}</span>
       ${t.permalink ? `<a href="${esc(t.permalink)}" target="_blank" rel="noopener">View</a>` : ''}
+      ${t.status === 'scheduled' || t.status === 'publishing' ? aiLine(t) : ''}
       ${t.error ? `<small class="muted">${esc(t.error)}</small>` : ''}</div>`).join('')}
     <div class="row" style="margin-top:16px">
       ${editable || wordsOnly ? '<button class="btn primary" id="dlg-save">Save changes</button>' : ''}
@@ -991,10 +1001,13 @@ function updateAiNote() {
   if (!picked.length) { box.innerHTML = ''; return; }
   const tiktokPicked = picked.some((a) => a.platform === 'tiktok');
   const direct = tt.mode === 'direct';
-  const label = tiktokPicked
+  const metaPicked = picked.filter((a) => a.platform === 'facebook' || a.platform === 'instagram');
+  const label = [tiktokPicked
     ? direct ? 'TikTok will show the label "Creator labeled as AI-generated" on this video.'
       : 'TikTok sends it to your TikTok inbox first. Before you tap Post there, tap More options and turn on AI-generated content. Your phone alert will remind you.'
-    : 'Turn on the AI label in the app when it asks.';
+    : metaPicked.length ? '' : 'Turn on the AI label in the app when it asks.',
+  metaPicked.length ? `Facebook and Instagram get Meta's Made with AI label.${metaPicked.some((a) => a.platform === 'facebook') ? ' On Facebook only tall videos of 3 to 90 seconds can carry it; anything else stops instead of posting.' : ''}` : '']
+    .filter(Boolean).join(' ');
   const warn = (window.checkAiCaption ? window.checkAiCaption(form.caption.value) : [])
     .map((w) => `<li><b>${esc(w.why)}</b> ${esc(w.fix)}</li>`).join('');
   box.innerHTML = `<b>AI video</b> <span class="muted">(${esc(picked.map((a) => a.name).join(', '))})</span>
@@ -1543,7 +1556,9 @@ async function renderAccounts() {
   $('#account-list').innerHTML = accounts.map((a) => `<div class="account">
       ${acctAvatar(a)}
       <div class="grow"><b>${esc(a.name)}</b><div class="muted">${icon(a.platform)} ${a.platform === 'facebook' ? 'Facebook Page' : ({ youtube: 'YouTube channel', tiktok: 'TikTok' }[a.platform] || 'Instagram') + (a.username ? ' · @' + esc(a.username) : '')}</div>
-      ${a.platform === 'tiktok' ? `<label class="check ai-acct" title="TikTok requires a label on realistic AI videos"><input type="checkbox" data-ai="${a.id}"${a.ai ? ' checked' : ''}> <span>All videos here are made with AI</span></label>` : ''}</div>
+      ${a.platform === 'tiktok' ? `<label class="check ai-acct" title="TikTok requires a label on realistic AI videos"><input type="checkbox" data-ai="${a.id}"${a.ai ? ' checked' : ''}> <span>All videos here are made with AI</span></label>` : ''}
+      ${a.platform === 'facebook' || a.platform === 'instagram' ? `<label class="check ai-acct" title="Sends Meta's AI label (is_ai_generated) with every post to this account"><input type="checkbox" data-ai="${a.id}"${a.ai ? ' checked' : ''}> <span>Made with AI</span></label>
+        ${a.ai ? `<div class="muted small">${a.platform === 'facebook' ? 'Every Reel gets Meta\'s AI label. Photos, text and wide videos can\'t carry it, so they stop instead of posting.' : 'Every post gets Meta\'s AI label.'}</div>` : ''}` : ''}</div>
       <button class="btn danger" data-remove="${a.id}">Remove</button></div>`).join('')
     || '<p class="muted">No accounts connected yet.</p>';
   window.drawAccountHealth?.(); // green / yellow / red light on each account (safeguards.js)
@@ -1554,7 +1569,11 @@ async function renderAccounts() {
       await api(`/accounts/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ai: e.target.checked }) });
       const a = accounts.find((x) => String(x.id) === id);
       if (a) a.ai = e.target.checked;
-      banner(e.target.checked ? 'Done. Every TikTok video on this account will be labeled AI-generated.' : 'AI label turned off for this account.');
+      const meta = a && (a.platform === 'facebook' || a.platform === 'instagram');
+      banner(!e.target.checked ? 'AI label turned off for this account.'
+        : meta ? `Done. Every post to ${a.name} will be sent to ${a.platform === 'facebook' ? 'Facebook' : 'Instagram'} with the Made with AI label.`
+        : 'Done. Every TikTok video on this account will be labeled AI-generated.');
+      if (meta) route();
     } catch (err) { e.target.checked = !e.target.checked; alert(err.message); }
   };
   $('#account-list').onclick = async (e) => {
