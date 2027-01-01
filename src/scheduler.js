@@ -237,6 +237,7 @@ async function headsUp(now = new Date()) {
 async function refreshStats({ days = 30 } = {}) {
   const since = new Date(Date.now() - days * 864e5).toISOString();
   await linkTikTokInbox(since).catch((e) => console.error(`[stats] tiktok link: ${e.message}`));
+  await syncTikTokVideos(Math.max(days, 90)).catch((e) => console.error(`[stats] tiktok videos: ${e.message}`));
   const rows = db.prepare(`
     SELECT t.id, t.external_post_id, a.platform, a.external_id, a.access_token, a.username
     FROM post_targets t JOIN accounts a ON a.id = t.account_id
@@ -286,6 +287,30 @@ async function linkTikTokInbox(since) {
         .run(String(video.id), video.share_url || null, target.id);
     }
     if (links.length) console.log(`[stats] linked ${links.length} TikTok inbox post(s) to their videos`);
+  }
+}
+
+// Every video on each TikTok account (last 90 days), with its numbers. Videos Viral Post posted
+// are already in post_targets; the rest (posted by hand in the TikTok app, or inbox drafts we
+// could not match) are kept in tiktok_videos so Analytics shows the account's real numbers.
+async function syncTikTokVideos(days = 90) {
+  const sinceSec = Math.floor((Date.now() - days * 864e5) / 1000);
+  const now = new Date().toISOString();
+  for (const a of db.prepare(`SELECT * FROM accounts WHERE platform='tiktok'`).all()) {
+    let videos;
+    try { videos = await tiktok.listVideos(a, sinceSec, { maxPages: 15 }); } catch (e) { console.error(`[stats] tiktok videos for ${a.name}: ${e.message}`); continue; }
+    const ours = new Set(db.prepare(`SELECT external_post_id FROM post_targets WHERE account_id=? AND external_post_id IS NOT NULL`).all(a.id).map((r) => String(r.external_post_id)));
+    const upsert = db.prepare(`INSERT INTO tiktok_videos (account_id, video_id, created_at, caption, share_url, cover_url, likes, comments, shares, views, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id, video_id) DO UPDATE SET caption=excluded.caption, share_url=excluded.share_url,
+      cover_url=excluded.cover_url, likes=excluded.likes, comments=excluded.comments, shares=excluded.shares, views=excluded.views, updated_at=excluded.updated_at`);
+    for (const v of videos) {
+      const id = String(v.id);
+      if (ours.has(id)) continue;
+      upsert.run(a.id, id, new Date(v.create_time * 1000).toISOString(), String(v.video_description || v.title || '').trim() || null,
+        v.share_url || null, v.cover_image_url || null, v.like_count ?? null, v.comment_count ?? null, v.share_count ?? null, v.view_count ?? null, now);
+    }
+    // A video that later got linked to one of our posts is counted there, not twice.
+    db.prepare(`DELETE FROM tiktok_videos WHERE account_id=? AND video_id IN (SELECT external_post_id FROM post_targets WHERE account_id=?)`).run(a.id, a.id);
   }
 }
 
@@ -349,4 +374,4 @@ function startCrm() {
 
 const isBusy = () => Boolean(db.prepare(`SELECT 1 FROM post_targets WHERE status='publishing' LIMIT 1`).get());
 
-module.exports = { start, startCrm, publishDue, refreshStats, headsUp, isBusy };
+module.exports = { start, startCrm, publishDue, refreshStats, syncTikTokVideos, headsUp, isBusy };

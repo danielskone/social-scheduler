@@ -10,6 +10,7 @@ const calls = [];
 let statusFor = 'SEND_TO_USER_INBOX';
 let inboxFull = false;
 let dropUploads = 0;
+let handPosted = false; // a video posted in the TikTok app, not by Viral Post
 const tk = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -47,7 +48,8 @@ const tk = http.createServer((req, res) => {
       }
       return send({ data: { status: statusFor }, error: ok });
     }
-    if (p === '/v2/video/list/') return send({ data: { has_more: false, videos: [{ id: '7300000000000000002', create_time: Math.floor(Date.now() / 1000), video_description: 'Draft one #FuquayVarina', share_url: 'https://www.tiktok.com/@fvparade/video/7300000000000000002' }] }, error: ok });
+    if (p === '/v2/video/list/') return send({ data: { has_more: false, videos: [{ id: '7300000000000000002', create_time: Math.floor(Date.now() / 1000), video_description: 'Draft one #FuquayVarina', share_url: 'https://www.tiktok.com/@fvparade/video/7300000000000000002' },
+      ...(handPosted ? [{ id: '7300000000000000099', create_time: Math.floor(Date.now() / 1000) - 10 * 86400, video_description: 'Navy set try-on, posted by hand', share_url: 'https://www.tiktok.com/@fvparade/video/7300000000000000099', cover_image_url: 'https://img/cover99.jpg', like_count: 40, comment_count: 3, share_count: 4, view_count: 1234 }] : [])] }, error: ok });
     if (p === '/v2/video/query/') return send({ data: { videos: [{ id: '7300000000000000001', like_count: 5, comment_count: 1, share_count: 2, view_count: 300 }] }, error: ok });
     send({ error: { code: 'not_found', message: 'nope' } }, 404);
   });
@@ -297,4 +299,27 @@ test('AI caption check flags fake-review, results and "not AI" words, and passes
   assert.deepEqual(keys('This dress is slimming, before and after!'), ['results']);
   assert.deepEqual(keys('Real girl, not AI'), ['real']);
   assert.deepEqual(keys('Same as Taylor Swift wore'), ['person']);
+});
+
+test('videos posted by hand in the TikTok app show in Analytics with their numbers, and per account', async () => {
+  handPosted = true;
+  await scheduler.refreshStats();
+  handPosted = false;
+  const acct = db.prepare("SELECT id FROM accounts WHERE platform='tiktok'").get().id;
+  const v = db.prepare('SELECT * FROM tiktok_videos WHERE video_id=?').get('7300000000000000099');
+  assert.equal(v.views, 1234);
+  assert.equal(v.cover_url, 'https://img/cover99.jpg');
+  // Videos Viral Post already posted are not counted twice.
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tiktok_videos WHERE video_id='7300000000000000002'").get().n, 0);
+  const an = await (await fetch(`${base}/api/analytics?days=30`)).json();
+  const p = an.posts.find((x) => x.id === `tt-${acct}-7300000000000000099`);
+  assert.ok(p, 'hand-posted video is in the list');
+  assert.equal(p.outside, true);
+  assert.equal(p.account_id, acct);
+  assert.equal(p.views, 1234);
+  assert.equal(p.permalink, 'https://www.tiktok.com/@fvparade/video/7300000000000000099');
+  assert.ok(an.posts.every((x) => x.account_id), 'every post says which account it is from');
+  assert.ok(an.byAccount[acct].views >= 1234 && an.byAccount[acct].posts >= 2);
+  assert.ok(an.total.views >= an.byAccount[acct].views);
+  assert.ok(an.previous.every((x) => 'account_id' in x));
 });

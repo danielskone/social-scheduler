@@ -1273,6 +1273,36 @@ let anPlatform = 'all';
 let anSort = { key: 'published_at', dir: -1 };
 let anData = null;
 let anShowAll = false;
+// Which accounts Analytics shows: '' = all, 'a:<id>' = one account, 'g:<word>' = every account
+// whose name starts with that word (e.g. all 4 Trinity accounts).
+let anAcct = (() => { try { return localStorage.getItem('anAcct') || ''; } catch { return ''; } })();
+const brandKey = (name) => (String(name || '').toLowerCase().match(/[\p{L}\p{N}]+/u) || [''])[0];
+function anGroups() {
+  const by = {};
+  accounts.forEach((a) => { const k = brandKey(a.name); if (k.length >= 3) (by[k] ||= []).push(a); });
+  return Object.entries(by).filter(([, l]) => l.length > 1).map(([k, l]) => ({ key: k, list: l, label: l.map((a) => a.name).sort((x, y) => x.length - y.length)[0].split(/[\s|,-]+/)[0] }));
+}
+// The account ids picked right now (null = all accounts), and a short name for them.
+function anPicked() {
+  if (anAcct.startsWith('a:')) {
+    const a = accounts.find((x) => String(x.id) === anAcct.slice(2));
+    if (a) return { ids: new Set([a.id]), who: a.name, platform: a.platform };
+  }
+  if (anAcct.startsWith('g:')) {
+    const g = anGroups().find((x) => x.key === anAcct.slice(2));
+    if (g) return { ids: new Set(g.list.map((a) => a.id)), who: g.label, group: true };
+  }
+  return null;
+}
+function setAnAcct(v) {
+  anAcct = v;
+  try { localStorage.setItem('anAcct', v); } catch { /* private mode */ }
+  drawAnalytics();
+  $('#view-analytics').scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+$('#an-acct').addEventListener('change', (e) => { if (e.target.id === 'an-acct-pick') setAnAcct(e.target.value); });
+$('#an-acct').addEventListener('click', (e) => { if (e.target.closest('#an-acct-all')) setAnAcct(''); });
+$('#an-followers').addEventListener('click', (e) => { const t = e.target.closest('[data-acct]'); if (t) setAnAcct(`a:${t.dataset.acct}`); });
 let anTopBy = (() => { try { return localStorage.getItem('anTopBy') || 'views'; } catch { return 'views'; } })();
 
 $('#an-range').onclick = (e) => {
@@ -1337,9 +1367,32 @@ async function renderAnalytics() {
 }
 
 function drawAnalytics() {
-  window.drawViewsHero?.(anData); // the big views counter (fill.js)
-  const { posts: allPosts, previous: allPrev, followers, days, failed } = anData;
-  const platforms = [...new Set([...allPosts.map((p) => p.platform), ...accounts.map((a) => a.platform)])];
+  const picked = anPicked();
+  if (!picked && anAcct) anAcct = ''; // that account was removed
+  const inAcct = (p) => !picked || picked.ids.has(p.account_id);
+  const acctPosts = anData.posts.filter(inAcct), acctPrev = anData.previous.filter(inAcct);
+  // The big views counter (fill.js): only the picked accounts when some are picked.
+  let heroData = anData;
+  if (picked) {
+    const t = { views: 0, posts: 0, viewsBefore: 0, perPlatform: {}, sendingNow: anData.total?.sendingNow };
+    picked.ids.forEach((id) => { const x = anData.byAccount?.[id]; if (x) { t.views += x.views; t.posts += x.posts; t.viewsBefore += x.viewsBefore; const pl = accounts.find((a) => a.id === id)?.platform; if (pl && x.posts) t.perPlatform[pl] = (t.perPlatform[pl] || 0) + x.posts; } });
+    heroData = { ...anData, posts: acctPosts, total: t, who: picked.who };
+  }
+  window.drawViewsHero?.(heroData);
+  const { followers: allFollowers, days } = anData;
+  const allPosts = acctPosts, allPrev = acctPrev;
+  const followers = allFollowers.filter(inAcct);
+  const failed = picked ? [...picked.ids].reduce((n, id) => n + (anData.failedByAccount?.[id] || 0), 0) : anData.failed;
+  // Account picker: All accounts, groups like "All Trinity accounts", then each account.
+  const groups = anGroups();
+  const plName = (a) => NAMES[a.platform] || a.platform;
+  const opts = [`<option value="">All accounts</option>`]
+    .concat(groups.length ? [`<optgroup label="Groups">${groups.map((g) => `<option value="g:${esc(g.key)}" ${anAcct === `g:${g.key}` ? 'selected' : ''}>All ${esc(g.label)} accounts (${g.list.length})</option>`).join('')}</optgroup>`] : [])
+    .concat([`<optgroup label="One account">${[...accounts].sort((x, y) => String(x.name).localeCompare(String(y.name))).map((a) => `<option value="a:${a.id}" ${anAcct === `a:${a.id}` ? 'selected' : ''}>${esc(a.name)} · ${esc(plName(a))}</option>`).join('')}</optgroup>`]);
+  $('#an-acct').innerHTML = `<label class="an-acct-row"><span>Show</span><select id="an-acct-pick" aria-label="Which accounts to show">${opts.join('')}</select></label>
+    ${picked ? `<div class="an-acct-on"><b>Showing only ${esc(picked.who)}${picked.group ? ` (${picked.ids.size} accounts)` : ` on ${esc(NAMES[picked.platform] || '')}`}</b><button type="button" class="btn ghost" id="an-acct-all">Show all accounts</button></div>` : ''}`;
+  const platforms = [...new Set([...allPosts.map((p) => p.platform), ...accounts.filter(inAcct).map((a) => a.platform)])];
+  if (anPlatform !== 'all' && !platforms.includes(anPlatform)) anPlatform = 'all';
   $('#an-filter').innerHTML = ['all', ...platforms].map((pl) => `<button type="button" data-pl="${pl}" class="${anPlatform === pl ? 'on' : ''}">${pl === 'all' ? 'All platforms' : `${icon(pl)}${NAMES[pl]}`}</button>`).join('');
   const pick = (list) => (anPlatform === 'all' ? list : list.filter((p) => p.platform === anPlatform));
   const posts = pick(allPosts), prev = pick(allPrev);
@@ -1441,7 +1494,7 @@ function drawAnalytics() {
     const series = inRange.length > 1 ? inRange : all;
     const flat = Math.min(...series) === Math.max(...series);
     const pic = acctAvatar(a);
-    return `<div class="tile follower"><div class="label"><span class="f-avatar">${pic}${icon(a.platform)}</span><span class="f-name">${esc(a.name)}</span></div>
+    return `<div class="tile follower tap${picked && picked.ids.size === 1 && picked.ids.has(a.account_id) ? ' on' : ''}" data-acct="${a.account_id}" role="button" tabindex="0" title="Show only ${esc(a.name)}'s posts"><div class="label"><span class="f-avatar">${pic}${icon(a.platform)}</span><span class="f-name">${esc(a.name)}</span></div>
       <div class="value">${last.toLocaleString()} <span class="chg ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff ? diff.toLocaleString() : 'no change'}</span></div>
       ${flat ? '<div class="f-flat">Steady this period</div>' : sparkline(series)}</div>`;
   }).join('') || '<p class="muted">No follower data yet. Tap "Update the numbers", and it will also update automatically every few hours.</p>';
@@ -1458,7 +1511,7 @@ function drawAnalytics() {
   $('#an-more').innerHTML = rows.length > LIMIT ? `<button class="btn ghost show-all" type="button">${anShowAll ? 'Show fewer' : `Show all ${rows.length} posts`}</button>` : '';
   $('#an-more').onclick = () => { anShowAll = !anShowAll; drawAnalytics(); };
   $('#an-table tbody').innerHTML = (anShowAll ? rows : rows.slice(0, LIMIT)).map((p) => `<tr data-tid="${p.id}" title="Tap to see the comments">
-    <td><div class="t-post">${thumb(p, 't-thumb')}${p.permalink ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">${esc(p.title || p.caption || '(no caption)')}</a>` : `<span>${esc(p.title || p.caption || '(no caption)')}</span>`}</div></td>
+    <td><div class="t-post">${thumb(p, 't-thumb')}${p.permalink ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">${esc(p.title || p.caption || '(no caption)')}</a>` : `<span>${esc(p.title || p.caption || '(no caption)')}</span>`}${p.outside ? '<span class="t-outside" title="Posted in the TikTok app, not by Viral Post">in TikTok app</span>' : ''}</div></td>
     <td><span class="t-acct">${icon(p.platform)} ${esc(p.account_name)}</span></td>
     <td>${new Date(p.published_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td>
     <td>${p.likes ?? '–'}</td><td>${p.comments ?? '–'}</td><td>${p.shares ?? '–'}</td><td>${p.views ?? '–'}</td><td><b>${eng(p)}</b></td></tr>`).join('')
@@ -1507,7 +1560,8 @@ async function openPostStats(tid) {
   dlg.querySelectorAll('.and-x, .and-close').forEach((b) => (b.onclick = () => dlg.close()));
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
   let r;
-  try { r = await api(`/analytics/comments/${tid}`); } catch (e) { r = { comments: [], note: e.message }; }
+  if (p.outside) r = { comments: [], note: 'This video was posted in the TikTok app, not by Viral Post. TikTok doesn\'t let apps read comments. Tap "Open post" to see them in TikTok.' };
+  else try { r = await api(`/analytics/comments/${tid}`); } catch (e) { r = { comments: [], note: e.message }; }
   if (!dlg.open) return;
   const box = $('#and-comments');
   const list = r.comments || [];

@@ -291,6 +291,15 @@ body.dragging .hover-card { display: none !important; }
 .pl-filter button { display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; font-size: .86rem; padding: 6px 13px; border-radius: 999px; cursor: pointer; }
 .pl-filter button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .pl-filter .picon { width: 16px; height: 16px; }
+.an-acct { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: -6px 0 16px; }
+.an-acct-row { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.an-acct-row select { font: inherit; font-size: .95rem; padding: 8px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--panel); color: var(--text); max-width: 80vw; }
+.an-acct-on { display: inline-flex; align-items: center; gap: 10px; background: var(--accent-soft); color: var(--accent); padding: 6px 8px 6px 14px; border-radius: 999px; }
+.an-acct-on .btn { padding: 5px 12px; font-size: .85rem; }
+.follower.tap { cursor: pointer; }
+.follower.tap:hover { border-color: var(--accent); }
+.follower.on { outline: 2px solid var(--accent); }
+.t-outside { display: inline-block; margin-left: 6px; font-size: .72rem; font-weight: 600; color: var(--muted, #667); white-space: nowrap; }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 17px; box-shadow: var(--shadow); color: inherit; text-decoration: none; min-width: 0; }
 .tile.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }

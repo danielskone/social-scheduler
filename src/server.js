@@ -1042,10 +1042,22 @@ api.get('/analytics', (req, res) => {
     FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN accounts a ON a.id=t.account_id
     WHERE t.status='published' AND t.published_at >= ? AND t.published_at < ? ORDER BY t.published_at DESC`).all(from, to);
   const withMedia = (p) => ({ ...p, media_url: p.media_file ? `/media/${p.media_file}` : p.media_source_url || null, thumb_url: p.media_file ? `/thumb/${p.media_file}` : p.media_source_url || null });
-  const posts = rows(since, '9999').map(withMedia);
-  const previous = rows(before, since).map(({ platform, likes, comments, shares, views }) => ({ platform, likes, comments, shares, views }));
+  // TikTok videos posted outside Viral Post (by hand in the app): same shape, marked outside.
+  const outside = (from, to) => db.prepare(`
+    SELECT v.*, a.platform, a.name AS account_name FROM tiktok_videos v JOIN accounts a ON a.id=v.account_id
+    WHERE v.created_at >= ? AND v.created_at < ?`).all(from, to).map((v) => ({
+    id: `tt-${v.account_id}-${v.video_id}`, account_id: v.account_id, platform: v.platform, account_name: v.account_name,
+    caption: v.caption, title: null, media_type: 'video', media_url: null, thumb_url: v.cover_url, permalink: v.share_url,
+    published_at: v.created_at, likes: v.likes, comments: v.comments, shares: v.shares, views: v.views, outside: true,
+  }));
+  const posts = [...rows(since, '9999').map(withMedia), ...outside(since, '9999')]
+    .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)));
+  const previous = [...rows(before, since), ...outside(before, since)]
+    .map(({ account_id, platform, likes, comments, shares, views }) => ({ account_id, platform, likes, comments, shares, views }));
   const failed = db.prepare(`SELECT COUNT(*) AS n FROM post_targets t JOIN posts p ON p.id=t.post_id
     WHERE t.status='failed' AND p.scheduled_at >= ?`).get(since).n;
+  const failedByAccount = Object.fromEntries(db.prepare(`SELECT t.account_id, COUNT(*) AS n FROM post_targets t JOIN posts p ON p.id=t.post_id
+    WHERE t.status='failed' AND p.scheduled_at >= ? GROUP BY t.account_id`).all(since).map((r) => [r.account_id, r.n]));
   const followers = db.prepare(`
     SELECT a.id AS account_id, a.platform, a.name, a.picture_url, f.taken_on, f.followers
     FROM follower_snapshots f JOIN accounts a ON a.id=f.account_id
@@ -1057,8 +1069,19 @@ api.get('/analytics', (req, res) => {
     FROM post_targets WHERE status='published'`).get(since);
   const perPlatform = Object.fromEntries(db.prepare(`SELECT a.platform, COUNT(*) AS n FROM post_targets t JOIN accounts a ON a.id=t.account_id
     WHERE t.status='published' GROUP BY a.platform`).all().map((r) => [r.platform, r.n]));
+  // Plus the TikTok videos posted by hand, so the big counter matches the accounts.
+  const extra = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(views),0) AS views, COALESCE(SUM(CASE WHEN created_at < ? THEN views END),0) AS viewsBefore FROM tiktok_videos`).get(since);
+  total.views += extra.views; total.posts += extra.n; total.viewsBefore += extra.viewsBefore;
+  if (extra.n) perPlatform.tiktok = (perPlatform.tiktok || 0) + extra.n;
+  // The same totals per account, for when Analytics is showing only some accounts (like Trinity).
+  const byAccount = {};
+  const addTotals = (r) => { const x = (byAccount[r.account_id] ||= { views: 0, posts: 0, viewsBefore: 0 }); x.views += r.views; x.posts += r.posts; x.viewsBefore += r.viewsBefore; };
+  db.prepare(`SELECT account_id, COALESCE(SUM(views),0) AS views, COUNT(*) AS posts, COALESCE(SUM(CASE WHEN published_at < ? THEN views END),0) AS viewsBefore
+    FROM post_targets WHERE status='published' GROUP BY account_id`).all(since).forEach(addTotals);
+  db.prepare(`SELECT account_id, COALESCE(SUM(views),0) AS views, COUNT(*) AS posts, COALESCE(SUM(CASE WHEN created_at < ? THEN views END),0) AS viewsBefore
+    FROM tiktok_videos GROUP BY account_id`).all(since).forEach(addTotals);
   const sendingNow = db.prepare(`SELECT COUNT(*) AS n FROM post_targets WHERE status='publishing'`).get().n;
-  res.json({ days, posts, previous, failed, followers, since, total: { ...total, perPlatform, sendingNow } });
+  res.json({ days, posts, previous, failed, followers, since, total: { ...total, perPlatform, sendingNow }, byAccount, failedByAccount });
 });
 
 // Who commented on one published post, and what they said. Official APIs only; TikTok
