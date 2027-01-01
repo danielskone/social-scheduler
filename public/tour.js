@@ -4,9 +4,11 @@
 //
 // It starts by itself the first time someone opens a customer or beta tester copy. What each
 // person finished is saved in their own copy (/api/tutorial), so every new tester starts fresh.
-// On the owner's own Mac it never pops up by itself; "Tutorial" is there to replay it. The new step by step version (tour2) shows once to everyone.
+// On the owner's own Mac it never pops up by itself; "Tutorial" is there to replay it. A new version (TOUR_KEY) shows once to everyone.
 (() => {
   const APP = THIS_APP.key;
+  // Bumped when the tutorial gets new steps, so everyone sees it once more (Viral Post: tour3, January 2027).
+  const TOUR_KEY = APP === 'clips' ? 'tour2' : 'tour3';
   if (APP !== 'scheduler' && APP !== 'clips') return;
 
   const ICON = {
@@ -76,12 +78,19 @@
       { view: 'compose', at: '#compose-accounts', ico: 'plus', title: 'New post, step 1. Where should it go?', text: 'Tap each account you want, so it gets a tick. Tap <b>Pick all</b> to tick them all at once.' },
       { view: 'compose', at: '#compose-form textarea[name="caption"]', ico: 'plus', title: 'Step 2. What do you want to say?', text: 'Type your words here. You can add hashtags like #christmas. The number under it counts your letters.' },
       { view: 'compose', at: '#media-field', ico: 'upload', title: 'Step 3. Add a photo or video', text: 'Tap here to pick a photo, video or GIF. You don\'t have to for Facebook. Instagram, TikTok and YouTube always need one.' },
+      { view: 'compose', at: '#vk-open', ico: 'spark', title: 'Pick from ViralKing AI', text: 'Tap <b>Pick from ViralKing AI</b> to use Trinity and your other AI pictures and videos in this post. Tap one and it is added.' },
+      { view: 'compose', at: '#outfit-open', ico: 'spark', title: 'Make an outfit video', text: 'Tap <b>Make an outfit video</b>. Pick a few photos or clips, type the words, and it makes one video for you. You can save your choices to use again next time.' },
       { view: 'compose', at: '#quick-times', ico: 'clock', title: 'Step 4. When should it go out?', text: 'Tap a time button, like <b>Tomorrow 9 AM</b>. Or pick any day and time yourself. You can add more times, or make it repeat every day or week.' },
       { view: 'compose', at: '#compose-form .btn-big', ico: 'spark', title: 'Tap Schedule it', text: 'That\'s it. Viral Post posts it for you at that time, even when you are not looking. Want it out right away? Tap <b>Post it now</b> instead.' },
+      { view: 'calendar', at: '#cal-overview', ico: 'calendar', title: 'The boxes at the top', text: 'They show what goes out next and how many posts went out. A red <b>Needs attention</b> box means some posts did not go out. Tap it to see why, in plain words, and tap <b>Try all again</b>. A red <b>Missed posts</b> box means posts were due while the Mac was off. Tap it to send them now or skip them.' },
       { view: 'calendar', at: '#cal-days, #cal-week', ico: 'calendar', title: 'Your calendar', text: 'Every post shows up here. Tap a post to see it, change it, copy it or delete it. You can drag a post to a new day. On iPhone, press and hold it first.', tryIt: 'A post that says <b>Didn\'t work</b> has a <b>Try again</b> button inside.' },
       { view: 'calendar', at: '#cal-mode', ico: 'calendar', title: 'Day, week or month', text: 'Tap these to see one day, a week, a month, a year, or a simple list.' },
-      { view: 'calendar', at: '#cal-more', ico: 'help', title: 'More', text: 'Tap <b>More</b> for the rare things: add many posts from a file, or delete all posts that are not sent yet.' },
-      { view: 'analytics', at: '#an-refresh', ico: 'chart', title: 'See how you did', text: 'After your posts go out, likes, comments, shares and views show up here. Tap <b>Update the numbers</b> for the newest ones. Tap a top post to see who commented.' },
+      { view: 'calendar', at: '#fill-month', ico: 'calendar', title: 'Fill my month', text: 'Tap <b>Fill my month</b> to plan a whole month at once. Pick the accounts, add many photos and videos, and type the words for each one. Viral Post spreads them out at your best times.' },
+      { view: 'calendar', at: '#cal-more', ico: 'help', title: 'More', text: `Tap <b>More</b> for the rare things: ${document.getElementById('folder-import') ? 'add posts from your Trinity folder, ' : ''}add many posts from a file, or delete all posts that are not sent yet.` },
+      { view: 'results', at: '#results-body', ico: 'chart', title: 'Results', text: 'Tap <b>Results</b> in the menu to see every post in one list: when it went out, which account, if it worked, the link, and its views, likes and comments.' },
+      { view: 'analytics', at: '#an-hero', ico: 'chart', title: 'See how you did', text: 'The big number is how many times your posts have been seen. Under it is your posts wall. Tap any post to see its numbers. Tap <b>Update the numbers</b> at the top for the newest ones.' },
+      { view: 'analytics', at: '#an-acct, #an-filter', ico: 'chart', title: 'Pick which accounts', text: 'Tap Facebook, Instagram, YouTube or TikTok to see just that app. Use the <b>Show</b> box to pick one account, or a group like <b>All Trinity accounts</b>. A red <b>Failed posts</b> box shows why posts did not go out when you tap it.' },
+      { view: 'accounts', at: '#acct-check, #view-accounts', ico: 'person', title: 'Check your accounts', text: 'Each account has a light. Green is good. Yellow means look at it. Red means it needs you, often a <b>Reconnect</b>. Tap <b>Check all accounts now</b> to check them again.', tryIt: 'Tick <b>Made with AI</b> on a Facebook or Instagram account to add Meta\'s AI label to every post there. Facebook only allows it on tall videos of 3 to 90 seconds.' },
       ...(clipsApp ? [{ view: 'calendar', ico: 'clips', glow: 'apps', title: 'Viral Clips', text: 'Have a long video? Viral Clips cuts it into short clips with captions. Open it from <b>Your apps</b>. On a computer it is at the bottom of the menu. On an iPhone, tap the squares button at the top.' }] : []),
       homeScreen,
       { view: 'calendar', ico: 'party', title: 'You\'re all set!', text: 'You can watch this tutorial again any time. Tap <b>Tutorial</b> at the top of the Calendar.' },
@@ -106,7 +115,7 @@
     at = i;
     const box = $('#crm-coach');
     clearGlow();
-    if (i < 0 || i >= steps.length) { box.hidden = true; at = -1; if (!isDone('tour2')) mark('tour2'); if (!isDone('tour')) { mark('tour'); drawStart(); } return; }
+    if (i < 0 || i >= steps.length) { box.hidden = true; at = -1; if (!isDone(TOUR_KEY)) mark(TOUR_KEY); if (!isDone('tour')) { mark('tour'); drawStart(); } return; }
     const st = steps[i];
     const last = i === steps.length - 1;
     if (st.view && !location.hash.startsWith(`#${st.view}`)) location.hash = `#${st.view}`;
@@ -217,6 +226,6 @@
     if (info.saas && standalone() && !isDone('home-screen')) mark('home-screen');
     drawStart();
     // New people get it the first time. Everyone else gets the new step by step tutorial once.
-    if ((info.saas && !isDone('tour')) || !isDone('tour2')) setTimeout(startTour, 600);
+    if ((info.saas && !isDone('tour')) || !isDone(TOUR_KEY)) setTimeout(startTour, 600);
   }).catch(() => {});
 })();
