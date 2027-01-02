@@ -160,3 +160,43 @@ test('Calendar shows on each post whether the AI label will be sent', async () =
   const warn = await scheduler.headsUp(new Date(Date.now() + 864e5 - 3600e3));
   assert.ok(warn.some((w) => /Made with AI label/.test(w)), 'phone heads-up for the post that will stop');
 });
+
+test('Reel: label is also set on the live Page post (v27 edit), other Pages never', async () => {
+  seen.length = 0;
+  await meta.publishFacebook({ external_id: 'PT', access_token: 'tok', ai: 1 }, { caption: 'Trinity', media_file: 'tall.mp4', media_type: 'video' });
+  const edit = seen.find((r) => r.method === 'POST' && r.path === '/v27.0/P1_9');
+  assert.ok(edit, 'edits the Page post');
+  assert.match(edit.body, /is_ai_generated=true/);
+  seen.length = 0;
+  await meta.publishFacebook({ external_id: 'PO', access_token: 'tok', ai: 0 }, { caption: 'Other', media_file: 'tall.mp4', media_type: 'video' });
+  assert.ok(!seen.some((r) => /is_ai_generated/.test(r.body)), 'no label for other Pages');
+});
+
+test('Reel is live but the extra label step is refused: still counts as posted', async () => {
+  refuse = { path: '/P1_9', error: { message: 'Unsupported post request', code: 100 } };
+  const r = await meta.publishFacebook({ external_id: 'PT', access_token: 'tok', ai: 1 }, { caption: 'Trinity', media_file: 'tall.mp4', media_type: 'video' });
+  assert.strictEqual(r.id, 'P1_9');
+  refuse = null;
+});
+
+test('One time: labels Trinity posts already up on Facebook, only once', async () => {
+  const at = new Date(Date.now() - 864e5).toISOString();
+  const live = (ext, acct) => {
+    const p = db.prepare("INSERT INTO posts (caption, media_file, media_type, scheduled_at) VALUES ('Funnel neck + wide leg = done', 'tall.mp4', 'video', ?)").run(at).lastInsertRowid;
+    db.prepare("INSERT INTO post_targets (post_id, account_id, status, external_post_id, published_at) VALUES (?,?,'published',?,?)").run(p, acct, ext, at);
+  };
+  db.prepare("UPDATE post_targets SET status='failed' WHERE status='published'").run(); // earlier tests' posts out of the way
+  live('PT_old1', fbT);
+  live('777', fbT); // a reel saved by its video id
+  live('PO_x', fbOther); // switch off: untouched
+  live('IG1', igT); // Instagram: untouched
+  seen.length = 0;
+  const buzz = [];
+  const backfill = require('../src/aibackfill');
+  const r = await backfill.runOnce('test-backfill', { gapMs: 0, notify: { send: async (t, b) => buzz.push(b) } });
+  assert.strictEqual(r.labeled.length, 2);
+  const edits = seen.filter((x) => x.method === 'POST' && /is_ai_generated=true/.test(x.body)).map((x) => x.path);
+  assert.deepStrictEqual(edits.sort(), ['/v27.0/PT_777', '/v27.0/PT_old1']);
+  assert.match(buzz[0], /2 Trinity Facebook posts/);
+  assert.strictEqual(await backfill.runOnce('test-backfill', { gapMs: 0, notify: { send: async () => {} } }), null, 'only once');
+});
