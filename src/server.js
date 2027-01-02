@@ -1188,6 +1188,9 @@ function startApp() {
   // On the Mac: one time, back up the database, then turn the Made with AI switch on for Trinity's
   // Facebook Page and Instagram only (Daniel asked 2027-01-01).
   if (ownApp && runs('scheduler')) require('./aiaccounts').runOnce('meta-ai-trinity-2027-01-01').catch((err) => console.error('[ai-label]', err.message));
+  // On the Mac: one time, add the Made with AI label to Trinity's Facebook posts that are already
+  // up (one reel went out before the switch and Facebook stopped recommending it; Daniel 2027-01-02).
+  if (ownApp && runs('scheduler')) setTimeout(() => require('./aibackfill').runOnce('fb-ai-label-live-posts-2027-01-02').catch((err) => console.error('[ai-label]', err.message)), 90e3).unref();
   if (ownApp && runs('scheduler')) setTimeout(() => require('./spread').runOnce('spread-v1').catch((err) => console.error('[spread]', err.message)), 60e3).unref();
   if (runs('crm') && appsOnKeys.has('crm')) scheduler.startCrm();
   if (runs('clips') && appsOnKeys.has('clips')) clipper.start();

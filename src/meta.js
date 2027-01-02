@@ -37,12 +37,12 @@ class GraphError extends Error {
 // Network errors that happen before anything is sent (the connection never opened).
 const NOT_CONNECTED = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN']);
 
-function graphUrl(p, base = config.graphBase) {
-  return `${base}/${config.graphVersion}/${p.replace(/^\//, '')}`;
+function graphUrl(p, base = config.graphBase, version = config.graphVersion) {
+  return `${base}/${version}/${p.replace(/^\//, '')}`;
 }
 
-async function call(method, p, params = {}, { base, body } = {}) {
-  const url = new URL(graphUrl(p, base));
+async function call(method, p, params = {}, { base, body, version } = {}) {
+  const url = new URL(graphUrl(p, base, version));
   let init = { method };
   if (method === 'GET') {
     for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
@@ -274,7 +274,34 @@ async function publishFacebookReel(account, post) {
     upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description: post.caption, ...aiInfo(account, post), access_token: token,
   }).catch((e) => { throw aiRefused(e, account, post); });
   if (done.success === false) throw new GraphError('Facebook did not publish the reel.');
-  return { id: done.post_id || start.video_id };
+  const id = done.post_id || start.video_id;
+  // Second guarantee: also set the label on the Page post itself. The reel is already live, so a
+  // refusal here is only logged (failing now would make the scheduler post it twice).
+  if (wantsAi(account, post)) {
+    await labelFacebookPost(account, id).catch((e) => console.error(`[ai-label] reel ${id} is live, but the extra label step was refused: ${e.message}`));
+  }
+  return { id };
+}
+
+// Adds the Made with AI label to a Facebook Page post that is already live: is_ai_generated on
+// POST /{page-post-id} (Graph API v27.0 and newer, so this one call names that version).
+// id is what the scheduler saved: a Page post id (PAGE_POST) or, for some reels, the video id,
+// which is turned into its Page post id first. Returns the Page post id that was labeled.
+const AI_EDIT_VERSION = 'v27.0';
+async function labelFacebookPost(account, id) {
+  const token = account.access_token;
+  let postId = String(id || '');
+  if (!postId) throw new GraphError('This post has no Facebook id saved.');
+  if (!postId.includes('_')) {
+    try {
+      const v = await call('GET', postId, { fields: 'post_id', access_token: token }, { version: AI_EDIT_VERSION });
+      if (v.post_id) postId = String(v.post_id);
+    } catch { /* not a video id, or Facebook won't say: use the Page id form below */ }
+    if (!postId.includes('_')) postId = `${account.external_id}_${postId}`;
+  }
+  const r = await call('POST', postId, { is_ai_generated: 'true', access_token: token }, { version: AI_EDIT_VERSION });
+  if (r && r.success === false) throw new GraphError('Facebook did not add the Made with AI label.');
+  return postId;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -558,6 +585,7 @@ module.exports = {
   connectedAccountsFromCode,
   accountsForUserToken,
   publishFacebook,
+  labelFacebookPost,
   isReelShaped,
   aiLabelPlan,
   wantsAi,
